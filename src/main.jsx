@@ -20,7 +20,7 @@ const safeUrl = (value = '') => {
 const request = async (url, options = {}) => {
   const response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
   const result = await response.json().catch(() => ({}));
-  if (!response.ok) throw new Error(result.error || 'Something went wrong.');
+  if (!response.ok) throw Object.assign(new Error(result.error || (response.status === 404 ? 'Not found.' : 'Something went wrong.')), { status: response.status });
   return result;
 };
 const send = (url, body) => request(url, { method: 'POST', body: JSON.stringify(body) });
@@ -42,6 +42,7 @@ function App() {
   const [shareOrigin, setShareOrigin] = useState(window.location.origin);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [loadError, setLoadError] = useState(null);
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   useEffect(() => {
@@ -80,7 +81,7 @@ function App() {
           if (!cancelled) setMode(setup.needsSetup ? 'setup' : 'login');
         }
       } catch (error) {
-        if (!cancelled) { setToast(error.message); setMode('offline'); }
+        if (!cancelled) { setLoadError({ message: error.message, status: error.status }); setMode('offline'); }
       }
     })();
     return () => { cancelled = true; };
@@ -143,7 +144,13 @@ function App() {
   };
 
   if (mode === 'loading') return <div className="screen app-enter"><div className="eyebrow">Mehfil</div><h1>Opening your celebration space…</h1></div>;
-  if (mode === 'offline') return <><Header /><div className="screen app-enter"><div className="eyebrow">Your celebration space</div><h1>Could not connect</h1><p className="muted">Start the app with <code>npm run dev</code> and refresh this page.</p></div></>;
+  if (mode === 'offline') {
+    const invalidLink = guestToken && loadError?.status === 404;
+    return <><Header /><div className="screen app-enter"><div className="eyebrow">{guestToken ? 'Guest page' : 'Your celebration space'}</div>
+      <h1>{invalidLink ? 'This invitation link isn’t valid' : 'We couldn’t open this page'}</h1>
+      <p className="muted">{invalidLink ? 'The link may be incomplete, or the host may have removed the event. Please ask your host to send the link again.' : (loadError?.message && loadError.message !== 'Failed to fetch' ? loadError.message : 'Please check your internet connection and try again.')}</p>
+      {!invalidLink && <button className="btn primary" onClick={() => window.location.reload()}>Try again</button>}</div></>;
+  }
   if (mode === 'setup' || mode === 'login') return <><Header /><AuthScreen setup={mode === 'setup'} onSubmit={handleAuth} error={authError} busy={authBusy} /><Toast message={toast} /></>;
   if (mode === 'guest' && guestEvent) return <><Header /><GuestPage event={guestEvent} onRsvp={(attending) => setModal({ kind: 'rsvp', attending })} />{modal && <Modal kind={modal.kind} attending={modal.attending} event={guestEvent} onClose={() => setModal(null)} onError={notify} onSubmit={async (values) => { await send(`/api/public/${guestEvent.shareToken}/rsvp`, { ...values, attending: modal.attending, guestCount: Number(values.guestCount || 1) }); setGuestEvent(await request(`/api/public/${guestEvent.shareToken}`)); setModal(null); notify(modal.attending ? 'RSVP received — see you there!' : 'Your reply has been sent'); }} />}<Toast message={toast} /></>;
 
