@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import './luxe.css';
+import { Spinner, TopProgress, Btn, LoadingScreen, trackStart, trackEnd } from './busy.jsx';
 import { GuestNotify, TeamNotify, playChime } from './notify.jsx';
 import { CountUp, Countdown, RsvpRing, Sparkles, calendarFile, CommandPalette, useInstallPrompt, useOnline, useTheme, registerServiceWorker } from './luxe.jsx';
 
@@ -19,8 +20,9 @@ const safeUrl = (value = '') => {
   catch { return ''; }
 };
 const request = async (url, options = {}) => {
-  const response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } });
-  const result = await response.json().catch(() => ({}));
+  trackStart(); let response; let result;
+  try { response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } }); result = await response.json().catch(() => ({})); }
+  finally { trackEnd(); }
   if (!response.ok) throw Object.assign(new Error(result.error || (response.status === 404 ? 'Not found.' : 'Something went wrong.')), { status: response.status });
   return result;
 };
@@ -140,7 +142,7 @@ function App() {
     finally { setAuthBusy(false); }
   };
   const signOut = async () => {
-    await send('/api/logout', {});
+    try { await send('/api/logout', {}); } catch { /* sign out locally anyway */ }
     setAdmin(null); setActiveId(null); setMode('login');
   };
 
@@ -150,8 +152,10 @@ function App() {
     notify('Your celebration is ready to plan ✨');
   };
   const loadDemo = async () => {
-    const result = await send('/api/demo', {}); await refreshEvents(); setActiveId(result.event.id); setSection('Overview');
-    notify('Wedding demo added · engagement, haldi, sangeet, and ceremony included');
+    try {
+      const result = await send('/api/demo', {}); await refreshEvents(); setActiveId(result.event.id); setSection('Overview');
+      notify('Wedding demo added · engagement, haldi, sangeet, and ceremony included');
+    } catch (error) { notify(error.message); }
   };
   const openEvent = (id) => { setActiveId(id); setSection('Overview'); };
   const goHome = () => { setActiveId(null); setSection('Overview'); };
@@ -163,7 +167,7 @@ function App() {
     catch { window.prompt('Copy your guest page link:', link); }
   };
 
-  if (mode === 'loading') return <div className="screen app-enter"><div className="eyebrow">Mehfil</div><h1>Opening your celebration space…</h1></div>;
+  if (mode === 'loading') return <><TopProgress /><LoadingScreen title={guestToken ? 'Opening your invitation…' : 'Opening your celebration space…'} /></>;
   if (mode === 'offline') {
     const invalidLink = guestToken && loadError?.status === 404;
     return <><Header /><div className="screen app-enter"><div className="eyebrow">{guestToken ? 'Guest page' : 'Your celebration space'}</div>
@@ -249,14 +253,14 @@ function Header({ admin, onSignOut, onHome, onEvents, onSearch, active }) {
   const { canInstall, ios, install } = useInstallPrompt();
   const online = useOnline();
   const [theme, toggleTheme] = useTheme();
-  return <><header className="topbar"><div className="brand"><div className="brandmark">✦</div><div className="brandname">mehfil<i>.</i></div></div>
+  return <><TopProgress /><header className="topbar"><div className="brand"><div className="brandmark">✦</div><div className="brandname">mehfil<i>.</i></div></div>
     {admin && <nav className="topnav"><button className={active === 'home' ? 'active' : ''} onClick={onHome}>Overview</button><button className={active === 'events' ? 'active' : ''} onClick={onEvents}>My events</button></nav>}
     <div className="header-right">
       {admin && onSearch && <button className="btn ghost kbd-btn" onClick={onSearch} aria-label="Quick search">⌕ <kbd>⌘K</kbd></button>}
       <button className="btn ghost theme-btn" onClick={toggleTheme} aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'} title={theme === 'dark' ? 'Light mode' : 'Dark mode'}>{theme === 'dark' ? '☀' : '☾'}</button>
       {canInstall && <button className="btn ghost" onClick={install}>⤓ Install</button>}
       {ios && !admin && <span className="ios-hint">Share ⎋ → Add to Home Screen</span>}
-      {admin && <><span className="user-chip">{admin.name || admin.email}</span><button className="btn outline" onClick={onSignOut}>Sign out</button></>}</div>
+      {admin && <><span className="user-chip">{admin.name || admin.email}</span><Btn className="btn outline" onClick={onSignOut} busyText="Signing out…">Sign out</Btn></>}</div>
   </header>{!online && <div className="offline-bar" role="status">You’re offline — changes will work again when you reconnect.</div>}</>;
 }
 
@@ -269,7 +273,7 @@ function AuthScreen({ setup, onSubmit, error, busy }) {
 function Home({ admin, onDeleteWorkspace, events, onCreate, onDemo, onOpen }) {
   const guestTotal = events.reduce((sum, event) => sum + (event.guests?.length || 0), 0);
   const confirmed = events.reduce((sum, event) => sum + (event.guests || []).filter((guest) => guest.status === 'Confirmed').length, 0);
-  return <section className="wrap app-enter"><div className="head"><div><div className="eyebrow">Your celebration space</div><h1>Every moment, beautifully managed.</h1><p>A little less to worry about. A lot more to celebrate.</p></div><div className="home-actions"><button className="btn outline" onClick={onDemo}>✦ &nbsp;Wedding demo</button><button className="btn primary" onClick={onCreate}>＋ &nbsp;Create an event</button></div></div>
+  return <section className="wrap app-enter"><div className="head"><div><div className="eyebrow">Your celebration space</div><h1>Every moment, beautifully managed.</h1><p>A little less to worry about. A lot more to celebrate.</p></div><div className="home-actions"><Btn className="btn outline" onClick={onDemo} busyText="Adding demo…">✦ &nbsp;Wedding demo</Btn><button className="btn primary" onClick={onCreate}>＋ &nbsp;Create an event</button></div></div>
     <div className="cards"><Stat label="Celebrations" value={events.length} note="in your workspace" icon="✿" /><Stat label="Guest invitations" value={guestTotal} note="across all events" icon="♧" /><Stat label="Confirmed RSVPs" value={confirmed} note="for upcoming celebrations" icon="♡" /><Stat label="Workspace" value="Ready to plan" note="your people, your moments" icon="⌂" compact /></div>
     <div className="sectionhead"><h2>Your celebrations</h2><span className="muted small">{events.length} events</span></div>
     {events.length ? <div className="eventgrid">{events.map((event, index) => <EventCard key={event.id} event={event} index={index} onClick={() => onOpen(event.id)} />)}</div> : <div className="panel empty-state"><h2>Your first celebration starts here</h2><p className="muted">Create an event, add your guests, and make a little magic.</p><button className="btn primary" onClick={onCreate}>Create your first event</button></div>}
@@ -311,7 +315,7 @@ function EventDetail(props) {
   const saveBudget = async (formEvent) => { formEvent.preventDefault(); const values = formObject(formEvent.currentTarget); await update(`/api/events/${event.id}`, { budget: Number(values.budget || 0) }); await onRefresh(); onNotify('Budget target saved'); };
   const saveSettings = async (formEvent) => {
     formEvent.preventDefault(); const values = formObject(formEvent.currentTarget);
-    values.settings = { ...event.settings, allowSelfRsvp: formEvent.currentTarget.elements.allowSelfRsvp.checked };
+    values.settings = { ...event.settings, allowSelfRsvp: formEvent.currentTarget.elements.allowSelfRsvp.checked, rsvpDeadline: /^\d{4}-\d{2}-\d{2}$/.test(formEvent.currentTarget.elements.rsvpDeadline.value) ? formEvent.currentTarget.elements.rsvpDeadline.value : '' };
     await update(`/api/events/${event.id}`, values); await onRefresh(); onNotify('Event details saved');
   };
   const changePassword = async (formEvent) => {
@@ -334,7 +338,7 @@ function EventDetail(props) {
       {section === 'Event settings' && <div className="panel"><div className="panelhead"><div><h3>Customize your celebration</h3><span className="muted small">Make the guest experience feel like yours</span></div></div><form onSubmit={saveSettings}>
         <Field label="Event name" name="name" defaultValue={event.name} required /><div className="field"><label>Event type</label><select className="select" name="type" defaultValue={event.type}>{['Wedding', 'Birthday', 'Engagement', 'Anniversary', 'Family gathering', 'Corporate event', 'Other celebration'].map((type) => <option key={type}>{type}</option>)}</select></div>
         <Field label="Hosts or names" name="hostNames" defaultValue={event.hostNames} /><Field label="Date" name="date" type="date" defaultValue={event.date} /><Field label="Location / venue" name="location" defaultValue={event.location} /><TextField label="Welcome message" name="welcome" defaultValue={event.welcome} rows={3} /><Field label="Dress code" name="dressCode" defaultValue={event.dressCode} /><Field label="Coordinator name" name="contactName" defaultValue={event.contactName} /><Field label="Coordinator phone" name="contactPhone" type="tel" defaultValue={event.contactPhone} /><Field label="Map link" name="mapUrl" type="url" defaultValue={event.mapUrl} placeholder="https://…" /><PhotoField label="Cover photo" name="cover" eventId={event.id} defaultValue={event.cover} onError={onNotify} />
-        <div className="field"><label>Accent color</label><input name="accent" type="color" defaultValue={event.accent || '#31584a'} className="input color-input" /></div><label className="checkbox-label"><input name="allowSelfRsvp" type="checkbox" defaultChecked={event.settings?.allowSelfRsvp} /> Allow new guests to RSVP from the public page</label><button className="btn primary">Save event details</button>
+        <Field label="Please reply by (optional)" name="rsvpDeadline" type="date" defaultValue={event.settings?.rsvpDeadline} /><div className="field"><label>Accent color</label><input name="accent" type="color" defaultValue={event.accent || '#31584a'} className="input color-input" /></div><label className="checkbox-label"><input name="allowSelfRsvp" type="checkbox" defaultChecked={event.settings?.allowSelfRsvp} /> Allow new guests to RSVP from the public page</label><button className="btn primary">Save event details</button>
       </form><hr className="rule" /><TeamPanel event={event} onNotify={onNotify} />{event.myRole !== 'editor' && <><hr className="rule" /><button className="btn danger" onClick={onDeleteEvent}>Delete this event</button></>}<hr className="rule" /><h3>Your account</h3><form onSubmit={changePassword}><Field label="Current password" name="currentPassword" type="password" required /><Field label="New password" name="newPassword" type="password" minLength={10} placeholder="At least 10 characters" required /><button className="btn outline">Change password</button>{passwordError && <p className="form-error">{passwordError}</p>}</form></div>}
     </div></section>;
 }
@@ -409,6 +413,24 @@ function CategoryBars({ expenses, money }) {
   const rows = [...totals.entries()].sort((a, b) => b[1] - a[1]); const max = rows[0]?.[1] || 1;
   if (!rows.length) return null;
   return <div className="cat-bars"><div className="sidecaption cat-caption">Spending by category</div>{rows.map(([label, amount]) => <div className="cat-bar" key={label}><div className="cat-bar-top"><span>{label}</span><b>{money(amount)}</b></div><div className="budget-track"><i style={{ width: `${Math.max(3, Math.round(amount / max * 100))}%` }} /></div></div>)}</div>;
+}
+function MemoriesWall({ event }) {
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [extra, setExtra] = useState([]); const [open, setOpen] = useState(null);
+  const base = event.memories || []; const photos = [...base, ...extra.filter((m) => !base.some((x) => x.id === m.id))].slice(-24).reverse();
+  const submit = async (formEvent) => {
+    formEvent.preventDefault(); setError(''); const form = formEvent.currentTarget; const values = formObject(form); const file = form.elements.photo?.files?.[0];
+    if (!file) return setError('Please choose a photo to share.');
+    setBusy(true);
+    try { const dataUrl = await shrinkImage(file, 1280, 0.78); const result = await send(`/api/public/${event.shareToken}/memory`, { name: values.name, caption: values.caption, dataUrl }); setExtra((list) => [...list, result.memory]); form.reset(); }
+    catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  return <section className="guestpanel memories" aria-labelledby="memories-title"><div className="eyebrow">Moments</div><h2 id="memories-title">Share your photos</h2>
+    <form onSubmit={submit}><div className="field"><input className="input" name="name" placeholder="Your name" maxLength={80} required /></div><div className="field"><input className="input" name="caption" placeholder="Caption (optional)" maxLength={140} /></div>
+      <div className="field"><input className="input" type="file" name="photo" accept="image/jpeg,image/png,image/webp" /></div>
+      {error && <div className="form-error" role="alert">{error}</div>}<button className="btn primary" disabled={busy}>{busy && <Spinner size={14} />}{busy ? 'Uploading…' : 'Share photo 📷'}</button></form>
+    {photos.length > 0 && <div className="memory-grid">{photos.map((m) => safeUrl(m.imageUrl) && <button type="button" className="memory" key={m.id} onClick={() => setOpen(m)} aria-label={`Photo by ${m.name}`}><img src={safeUrl(m.imageUrl)} alt={m.caption || `Photo by ${m.name}`} loading="lazy" /></button>)}</div>}
+    {open && <div className="lightbox" onClick={() => setOpen(null)} role="dialog" aria-label="Photo"><img src={safeUrl(open.imageUrl)} alt={open.caption || ''} /><p>{open.caption && <b>{open.caption} · </b>}{open.name}</p></div>}
+  </section>;
 }
 function WishesWall({ event }) {
   const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [sent, setSent] = useState(false); const [extra, setExtra] = useState([]);
@@ -569,7 +591,7 @@ function TaskBoard({ event, onAdd, onEdit, onDelete, onToggle, onChecklist }) {
   const [filter, setFilter] = useState('Open');
   const tasks = [...(event.tasks || [])].filter((task) => filter === 'All' || (filter === 'Open' ? task.status !== 'Done' : task.status === 'Done')).sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
   const open = (event.tasks || []).filter((task) => task.status !== 'Done').length;
-  return <div className="panel"><div className="panelhead"><div><h3>Planning tasks</h3><span className="muted small">{open} open · Assign owners and due dates</span></div><div className="detail-actions"><button className="btn outline" onClick={onChecklist}>✦ Wedding checklist</button><button className="btn primary" onClick={onAdd}>＋ Add task</button></div></div>
+  return <div className="panel"><div className="panelhead"><div><h3>Planning tasks</h3><span className="muted small">{open} open · Assign owners and due dates</span></div><div className="detail-actions"><Btn className="btn outline" onClick={onChecklist} busyText="Adding tasks…">✦ Wedding checklist</Btn><button className="btn primary" onClick={onAdd}>＋ Add task</button></div></div>
     <div className="tabs task-filters">{['Open', 'Done', 'All'].map((option) => <button className={`daytab ${filter === option ? 'active' : ''}`} key={option} onClick={() => setFilter(option)}>{option}</button>)}</div>
     {tasks.map((task) => <div className={`task-row ${task.status === 'Done' ? 'task-done' : ''}`} key={task.id}><button className={`task-check ${task.status === 'Done' ? 'checked' : ''}`} onClick={() => onToggle(task)} aria-label={task.status === 'Done' ? 'Reopen task' : 'Complete task'}>{task.status === 'Done' ? '✓' : ''}</button><div className="task-copy"><b>{task.title}</b><small>{[task.category, task.owner ? `Owner: ${task.owner}` : '', task.dueDate ? `Due ${formatDate(task.dueDate)}` : ''].filter(Boolean).join(' · ')}</small></div><span className={`priority ${String(task.priority || 'Normal').toLowerCase()}`}>{task.priority || 'Normal'}</span><button className="iconbtn" onClick={() => onEdit(task)} title="Edit task">✎</button><button className="iconbtn" onClick={() => onDelete(task)} title="Delete task">×</button></div>)}
     {!tasks.length && <p className="muted small">{filter === 'Open' ? 'No open tasks. Add one to keep the planning moving.' : 'Nothing in this view yet.'}</p>}
@@ -596,11 +618,15 @@ function VendorsBudget({ event, onAddVendor, onEditVendor, onDeleteVendor, onAdd
 }
 function GuestPageAdmin({ event, shareOrigin, onShare, onRefresh, onNotify }) {
   const removeWish = async (wish) => { if (!window.confirm(`Remove the message from ${wish.name}?`)) return; await erase(`/api/events/${event.id}/wishes/${wish.id}`); await onRefresh(); onNotify('Message removed'); };
+  const removeMemory = async (memory) => { if (!window.confirm(`Remove the photo from ${memory.name}?`)) return; await erase(`/api/events/${event.id}/memories/${memory.id}`); await onRefresh(); onNotify('Photo removed'); };
   const link = `${shareOrigin}/e/${event.shareToken}`;
   return <div className="panel"><div className="panelhead"><div><h3>Your guest page</h3><span className="muted small">A private, shareable event guide</span></div><button className="btn primary" onClick={onShare}>↗ Copy guest link</button></div>
     <p className="muted small">Guests can see your welcome message, itinerary, venue details, and live updates. Their guest list remains private.</p><div className="shareline"><input className="input" readOnly value={link} /><button className="btn outline" onClick={onShare}>Copy link</button><a className="btn light" target="_blank" rel="noreferrer" href={link}>Preview page</a><a className="btn light" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`You’re invited to ${event.name}. Your private guide: ${link}`)}`}>Share on WhatsApp</a></div>
     <hr className="rule" /><h3>Blessings from guests</h3><p className="muted small">Messages guests leave on the guest page. Remove anything you don’t want shown.</p>
     {[...(event.wishes || [])].reverse().map((wish) => <div className="guestrow" key={wish.id}><div className="update-grow"><b>{wish.name}</b><small>{wish.message}</small></div><button className="iconbtn" aria-label="Remove message" onClick={() => removeWish(wish)}>×</button></div>)}
+    <hr className="rule" /><h3>Photos from guests</h3><p className="muted small">Photos guests shared on the guest page. Remove anything you don’t want shown.</p>
+    <div className="memory-grid admin">{[...(event.memories || [])].reverse().map((m) => <div className="memory" key={m.id}>{safeUrl(m.imageUrl) && <img src={safeUrl(m.imageUrl)} alt={m.caption || `Photo by ${m.name}`} loading="lazy" />}<span>{m.name}</span><button className="iconbtn" aria-label="Remove photo" onClick={() => removeMemory(m)}>×</button></div>)}</div>
+    {!(event.memories || []).length && <p className="muted small">No photos yet.</p>}
     {!(event.wishes || []).length && <p className="muted small">No messages yet — they’ll appear here once guests start writing.</p>}
   </div>;
 }
@@ -626,6 +652,7 @@ function GuestPage({ event, onRsvp }) {
   const fullSchedule = mine ?? event.schedule ?? [];
   const dates = [...new Set(fullSchedule.map((item) => item.date).filter(Boolean))];
   const schedule = [...fullSchedule].filter((item) => selectedDay === 'all' || item.date === selectedDay).sort(sortSchedule);
+  const deadline = /^\d{4}-\d{2}-\d{2}$/.test(event.settings?.rsvpDeadline || '') ? { left: Math.round((new Date(`${event.settings.rsvpDeadline}T23:59:59`) - new Date()) / 864e5 - 0.5) + 0 } : null;
   const mapLink = safeUrl(event.mapUrl); const cover = safeUrl(event.cover); const latest = event.updates?.at(-1);
   const scrollTo = (id) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' });
   const submitTravel = async (formEvent) => {
@@ -652,7 +679,8 @@ function GuestPage({ event, onRsvp }) {
         {event.dressCode && <InfoItem icon="♧" title="Dress code" value={event.dressCode} />}{(event.contactName || event.contactPhone) && <InfoItem icon="♡" title="Need a hand?" value={<>{event.contactName}{event.contactPhone && <><br /><a href={`tel:${event.contactPhone}`}>{event.contactPhone}</a></>}</>} />}
         <InfoItem icon="✉" title="With love" value={event.welcome || 'We are so happy to celebrate with you.'} />
       </section></div>
-    <div className="rsvpbar" id="rsvpbar"><div><h2>Will you join us?</h2><p>Let your hosts know so they can save your place.</p></div><div className="rsvpactions"><button className="btn primary" onClick={() => onRsvp(true)}>Joyfully accept ♡</button><button className="btn outline" onClick={() => onRsvp(false)}>Regretfully decline</button></div></div><WishesWall event={event} /><div className="footnote">Made with love on Mehfil</div>
+    {deadline && <p className={`deadline-note ${deadline.left < 0 ? 'past' : ''}`}>{deadline.left < 0 ? 'The reply date has passed — please contact your hosts.' : deadline.left === 0 ? 'Please reply today.' : `Please reply by ${formatDate(event.settings.rsvpDeadline)} · ${deadline.left} day${deadline.left === 1 ? '' : 's'} left`}</p>}
+    <div className="rsvpbar" id="rsvpbar"><div><h2>Will you join us?</h2><p>Let your hosts know so they can save your place.</p></div><div className="rsvpactions"><button className="btn primary" onClick={() => onRsvp(true)}>Joyfully accept ♡</button><button className="btn outline" onClick={() => onRsvp(false)}>Regretfully decline</button></div></div><MemoriesWall event={event} /><WishesWall event={event} /><div className="footnote">Made with love on Mehfil</div>
   </section></div>{travelOpen && <TravelPopup onSubmit={submitTravel} onLater={deferTravel} error={travelError} saving={travelSaving} />}</>;
 }
 function TravelPopup({ onSubmit, onLater, error, saving }) {
@@ -663,7 +691,8 @@ function InfoItem({ icon, title, value }) { return <div className="infoitem"><di
 function Modal({ kind, item, attending, event, onClose, onSubmit, onError }) {
   const title = kind === 'event' ? 'Create an event' : kind === 'guest' ? (item ? 'Edit guest' : 'Add a guest') : kind === 'schedule' ? (item ? 'Edit schedule item' : 'Add to the itinerary') : kind === 'update' ? 'Post a live update' : kind === 'task' ? (item ? 'Edit task' : 'Add a planning task') : kind === 'vendor' ? (item ? 'Edit vendor' : 'Add a vendor') : kind === 'expense' ? (item ? 'Edit expense' : 'Add an expense') : (attending ? 'We’re delighted!' : 'We’ll miss you');
   const description = kind === 'event' ? 'Start with a few details. You can customize everything later.' : kind === 'guest' ? (item ? 'Update their details and RSVP.' : 'Add someone to your celebration.') : kind === 'schedule' ? 'Guests will see this on their event guide.' : kind === 'update' ? 'This note appears on the guest event page.' : kind === 'task' ? 'Give the task an owner and a deadline.' : kind === 'vendor' ? 'Keep contact details, quotes, and status together.' : kind === 'expense' ? 'Record a quote, invoice, or payment.' : 'Tell your hosts who’s replying so they can update the guest list.';
-  const submit = (formEvent) => { formEvent.preventDefault(); onSubmit(formObject(formEvent.currentTarget)).catch((error) => onError(error.message)); };
+  const [saving, setSaving] = useState(false);
+  const submit = (formEvent) => { formEvent.preventDefault(); if (saving) return; setSaving(true); onSubmit(formObject(formEvent.currentTarget)).catch((error) => onError(error.message)).finally(() => setSaving(false)); };
   return <div className="modalbg open" onMouseDown={(eventValue) => eventValue.target === eventValue.currentTarget && onClose()}><div className="modal app-enter" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="eyebrow">Mehfil workspace</div><h2 id="modal-title">{title}</h2><p>{description}</p>
     <form onSubmit={submit}>
       {kind === 'event' && <><Field label="Event name" name="name" placeholder="e.g. Aanya & Karan’s wedding" required /><div className="field"><label>Event type</label><select name="type" className="select" defaultValue="Wedding">{['Wedding', 'Birthday', 'Engagement', 'Anniversary', 'Family gathering', 'Corporate event', 'Other celebration'].map((type) => <option key={type}>{type}</option>)}</select></div><Field label="Date" name="date" type="date" /><Field label="Location" name="location" placeholder="City or venue" /></>}
@@ -674,7 +703,7 @@ function Modal({ kind, item, attending, event, onClose, onSubmit, onError }) {
       {kind === 'vendor' && <><Field label="Vendor or business name" name="name" defaultValue={item?.name} placeholder="e.g. Marigold Events" required /><Field label="Category" name="category" defaultValue={item?.category} placeholder="Venue, catering, decor…" /><Field label="Contact details" name="contact" defaultValue={item?.contact} placeholder="Phone or email" /><div className="field"><label>Status</label><select className="select" name="status" defaultValue={item?.status || 'Considering'}><option>Considering</option><option>Contacted</option><option>Booked</option><option>Paid</option><option>Cancelled</option></select></div><Field label="Quote (₹)" name="quoted" type="number" min="0" defaultValue={item?.quoted || 0} /><Field label="Paid to vendor (₹)" name="paid" type="number" min="0" defaultValue={item?.paid || 0} /><Field label="Notes" name="note" defaultValue={item?.note} placeholder="Contract details, follow-up…" /></>}
       {kind === 'expense' && <><Field label="Expense name" name="title" defaultValue={item?.title} placeholder="e.g. Floral advance" required /><Field label="Category" name="category" defaultValue={item?.category} placeholder="Venue, food, decor…" /><Field label="Amount (₹)" name="amount" type="number" min="0" defaultValue={item?.amount || 0} required /><div className="field"><label>Vendor</label><select className="select" name="vendorId" defaultValue={item?.vendorId || ''}><option value="">No linked vendor</option>{(event?.vendors || []).map((vendor) => <option value={vendor.id} key={vendor.id}>{vendor.name}</option>)}</select></div><div className="field"><label>Payment status</label><select className="select" name="status" defaultValue={item?.status || 'Planned'}><option>Planned</option><option>Due</option><option>Paid</option></select></div><Field label="Due date" name="dueDate" type="date" defaultValue={item?.dueDate} /><Field label="Notes" name="note" defaultValue={item?.note} placeholder="Invoice or payment details" /></>}
       {kind === 'rsvp' && <><Field label="Your name" name="name" placeholder="First and last name" required /><Field label="Number attending (including you)" name="guestCount" type="number" defaultValue="1" min="1" max="21" required /><Field label="Dietary requirements" name="dietary" placeholder="Optional" /><Field label="A note (optional)" name="note" placeholder="A message for your hosts" /></>}
-      <div className="modalactions"><button type="button" className="btn outline" onClick={onClose}>Cancel</button><button className="btn primary">{kind === 'event' ? 'Create celebration' : kind === 'guest' ? (item ? 'Save guest' : 'Add to guest list') : kind === 'schedule' ? 'Save itinerary' : kind === 'update' ? 'Post update' : 'Send RSVP'}</button></div>
+      <div className="modalactions"><button type="button" className="btn outline" onClick={onClose}>Cancel</button><button className="btn primary is-busy-able" disabled={saving} aria-busy={saving}>{saving && <Spinner size={14} />}{kind === 'event' ? 'Create celebration' : kind === 'guest' ? (item ? 'Save guest' : 'Add to guest list') : kind === 'schedule' ? 'Save itinerary' : kind === 'update' ? 'Post update' : 'Send RSVP'}</button></div>
     </form></div></div>;
 }
 function Field({ label, name, type = 'text', defaultValue, placeholder, required, minLength, min, max }) { return <div className="field"><label htmlFor={name}>{label}</label><input className="input" id={name} name={name} type={type} defaultValue={defaultValue ?? ''} placeholder={placeholder} required={required} minLength={minLength} min={min} max={max} /></div>; }

@@ -61,6 +61,9 @@ Run `npm run build`, then `npm start`, and open `http://127.0.0.1:4173`.
 - **Seating:** a table/seating label per guest, included in the CSV export.
 - **Blessings wall:** guests leave messages on the guest page; hosts can remove any.
 - **Push notifications:** guests can turn on live-update notifications (sound + vibration, works with the app closed); hosts get RSVP and blessing alerts. Needs `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`). iPhone: add Mehfil to the Home Screen first.
+- **Guest photo wall:** guests share photos from the guest page (2 MB each, up to 150); hosts can remove any.
+- **RSVP deadline:** set a reply-by date in Event settings; guests see the days left.
+- **Loading states:** a progress bar and spinners show whenever the app is working.
 - **Teams, photos, dark mode, installable PWA, delete workspace.**
 
 ## Sharing

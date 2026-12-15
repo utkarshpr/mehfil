@@ -98,6 +98,19 @@ create table if not exists public.updates (
 );
 alter table public.updates add column if not exists image_url text not null default '';  -- photo on a live update
 
+-- Photos shared by guests on the guest page.
+create table if not exists public.memories (
+  id         text primary key,
+  event_id   text not null references public.events(id) on delete cascade,
+  seq        bigint generated always as identity,
+  name       text not null default '',
+  caption    text not null default '',
+  image_url  text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists memories_event_seq_idx on public.memories(event_id, seq);
+alter table public.memories enable row level security;
+
 -- Blessings / wishes left by guests on the guest page.
 create table if not exists public.wishes (
   id         text primary key,
