@@ -1,0 +1,86 @@
+// Supabase table mapping. Each celebration is a row in `events`; its guests, schedule,
+// updates, tasks, vendors and expenses are rows in their own tables (event_id → events.id).
+// Field spec: camelCase API field → [column, type]. Types: text, int, num, bool, json, ts.
+const EVENT_FIELDS = {
+  name: ['name', 'text'], type: ['type', 'text'], date: ['date', 'text'], location: ['location', 'text'],
+  hostNames: ['host_names', 'text'], welcome: ['welcome', 'text'], cover: ['cover', 'text'], accent: ['accent', 'text'],
+  dressCode: ['dress_code', 'text'], contactName: ['contact_name', 'text'], contactPhone: ['contact_phone', 'text'],
+  mapUrl: ['map_url', 'text'], budget: ['budget', 'num'], settings: ['settings', 'json'], demo: ['demo', 'bool'],
+};
+export const EVENT_EDITABLE = ['name', 'type', 'date', 'location', 'hostNames', 'welcome', 'cover', 'accent', 'dressCode', 'contactName', 'contactPhone', 'mapUrl', 'settings', 'budget'];
+export const COLLECTIONS = {
+  guests: { table: 'guests', fields: {
+    name: ['name', 'text'], group: ['group_name', 'text'], contact: ['contact', 'text'], status: ['status', 'text'],
+    plusOnes: ['plus_ones', 'int'], dietary: ['dietary', 'text'], note: ['note', 'text'], checkedIn: ['checked_in', 'bool'],
+    travel: ['travel', 'json'], rsvpNote: ['rsvp_note', 'text'], updatedAt: ['rsvp_updated_at', 'ts'], travelUpdatedAt: ['travel_updated_at', 'ts'] } },
+  schedule: { table: 'schedule_items', fields: {
+    date: ['date', 'text'], time: ['time', 'text'], title: ['title', 'text'], venue: ['venue', 'text'], dressCode: ['dress_code', 'text'], description: ['description', 'text'] } },
+  updates: { table: 'updates', fields: {
+    title: ['title', 'text'], message: ['message', 'text'], createdAt: ['created_at', 'ts'] } },
+  tasks: { table: 'tasks', fields: {
+    title: ['title', 'text'], category: ['category', 'text'], owner: ['owner', 'text'], dueDate: ['due_date', 'text'], priority: ['priority', 'text'], status: ['status', 'text'], note: ['note', 'text'] } },
+  vendors: { table: 'vendors', fields: {
+    name: ['name', 'text'], title: ['title', 'text'], category: ['category', 'text'], contact: ['contact', 'text'], status: ['status', 'text'], quoted: ['quoted', 'num'], paid: ['paid', 'num'], note: ['note', 'text'] } },
+  expenses: { table: 'expenses', fields: {
+    title: ['title', 'text'], category: ['category', 'text'], amount: ['amount', 'num'], status: ['status', 'text'], dueDate: ['due_date', 'text'], vendorId: ['vendor_id', 'text'], note: ['note', 'text'] } },
+};
+const KINDS = Object.keys(COLLECTIONS);
+
+const coerce = (value, type) => {
+  if (value === null || value === undefined) return type === 'json' ? null : undefined;
+  if (type === 'int') return Math.trunc(Number(value)) || 0;
+  if (type === 'num') return Number(value) || 0;
+  if (type === 'bool') return Boolean(value);
+  if (type === 'json') return value;
+  if (type === 'ts') return value ? String(value) : undefined;
+  return String(value);
+};
+const toRow = (fields, obj) => {
+  const row = {};
+  for (const [key, [col, type]] of Object.entries(fields)) { if (key in obj) { const v = coerce(obj[key], type); if (v !== undefined) row[col] = v; } }
+  return row;
+};
+const fromRow = (fields, row, extra = {}) => {
+  const obj = { id: row.id, ...extra };
+  for (const [key, [col]] of Object.entries(fields)) if (row[col] !== null && row[col] !== undefined) obj[key] = row[col];
+  return obj;
+};
+/** Keep only the editable columns of a collection (or of the event) from a request body. */
+export const pick = (kind, body) => Object.fromEntries(Object.keys(COLLECTIONS[kind].fields).filter(k => k in body).map(k => [k, body[k]]));
+export const pickEvent = body => Object.fromEntries(EVENT_EDITABLE.filter(k => k in body).map(k => [k, body[k]]));
+
+export function createStore(sb) {
+  let chain = Promise.resolve();
+  const queue = job => { const run = chain.then(job); chain = run.catch(() => {}); return run; };
+  const check = ({ error }) => { if (error) throw error; };
+
+  const load = async () => {
+    const [events, ...lists] = await Promise.all([
+      sb.from('events').select('*').order('created_at', { ascending: false }),
+      ...KINDS.map(k => sb.from(COLLECTIONS[k].table).select('*').order('seq', { ascending: true })),
+    ]);
+    check(events); lists.forEach(check);
+    const byId = new Map(events.data.map(row => [row.id, { ...fromRow(EVENT_FIELDS, row, { shareToken: row.share_token, createdAt: row.created_at }), ...Object.fromEntries(KINDS.map(k => [k, []])) }]));
+    KINDS.forEach((kind, i) => {
+      for (const row of lists[i].data) byId.get(row.event_id)?.[kind].push(fromRow(COLLECTIONS[kind].fields, row));
+    });
+    for (const event of byId.values()) { event.budget = Number(event.budget) || 0; event.settings ||= {}; }
+    return [...byId.values()];
+  };
+
+  const eventRow = event => ({ id: event.id, share_token: event.shareToken, created_at: event.createdAt || new Date().toISOString(), ...toRow(EVENT_FIELDS, event) });
+  const itemRow = (kind, event, item) => ({ id: item.id, event_id: event.id, ...toRow(COLLECTIONS[kind].fields, item) });
+
+  return {
+    load,
+    saveEvent: event => queue(async () => check(await sb.from('events').upsert(eventRow(event)))),
+    removeEvent: eventId => queue(async () => check(await sb.from('events').delete().eq('id', eventId))),
+    saveItem: (kind, event, item) => queue(async () => check(await sb.from(COLLECTIONS[kind].table).upsert(itemRow(kind, event, item)))),
+    removeItem: (kind, itemId) => queue(async () => check(await sb.from(COLLECTIONS[kind].table).delete().eq('id', itemId))),
+    /** Save an event together with all its rows (used by the demo and the JSON import). */
+    saveAll: event => queue(async () => {
+      check(await sb.from('events').upsert(eventRow(event)));
+      for (const kind of KINDS) if (event[kind]?.length) check(await sb.from(COLLECTIONS[kind].table).upsert(event[kind].map(item => itemRow(kind, event, item))));
+    }),
+  };
+}

@@ -1,0 +1,24 @@
+{
+  "name": "mehfil-celebration-planner",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "concurrently -k \"node --env-file-if-exists=.env server.mjs\" \"vite --host 127.0.0.1\"",
+    "dev:lan": "concurrently -k \"node --env-file-if-exists=.env server.mjs\" \"vite --host 0.0.0.0\"",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env server.mjs",
+    "preview": "vite preview --host 0.0.0.0",
+    "import:json": "node --env-file=.env scripts/import-json.mjs"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.109.0",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "ws": "^8.23.2"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2",
+    "vite": "^6.1.0"
+  }
+}
