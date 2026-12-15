@@ -1,7 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import './styles.css';
 import './luxe.css';
+import { GuestNotify, TeamNotify, playChime } from './notify.jsx';
 import { CountUp, Countdown, RsvpRing, Sparkles, calendarFile, CommandPalette, useInstallPrompt, useOnline, useTheme, registerServiceWorker } from './luxe.jsx';
 
 registerServiceWorker();
@@ -42,6 +43,7 @@ function App() {
   const [shareOrigin, setShareOrigin] = useState(window.location.origin);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const lastUpdateId = useRef(null);
   const [loadError, setLoadError] = useState(null);
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
@@ -103,6 +105,24 @@ function App() {
     }, 20000);
     return () => window.clearInterval(timer);
   }, [mode, activeId, modal, refreshEvents]);
+
+  // Guest page: chime + banner when a new live update appears (via polling or a push that reached the open page).
+  useEffect(() => {
+    if (mode !== 'guest' || !guestEvent) return;
+    const latest = guestEvent.updates?.at(-1);
+    if (lastUpdateId.current !== null && latest && latest.id !== lastUpdateId.current) { playChime(); notify(`New update: ${latest.title}`); }
+    lastUpdateId.current = latest?.id || '';
+  }, [guestEvent, mode, notify]);
+  // A push arrived while the app is open: refresh straight away (the service worker also shows a silent notification).
+  useEffect(() => {
+    if (!('serviceWorker' in navigator)) return undefined;
+    const onMessage = async (messageEvent) => {
+      if (messageEvent.data?.type !== 'mehfil-push') return;
+      if (mode === 'guest' && guestToken) { try { setGuestEvent(await request(`/api/public/${guestToken}`)); } catch { /* keep current view */ } }
+      else if (mode === 'admin') { playChime(); try { await refreshEvents(); } catch { /* keep current view */ } notify(messageEvent.data.body || 'New activity'); }
+    };
+    navigator.serviceWorker.addEventListener('message', onMessage); return () => navigator.serviceWorker.removeEventListener('message', onMessage);
+  }, [mode, refreshEvents, notify]);
 
   const enterAdmin = async (account) => {
     setAdmin(account);
@@ -204,8 +224,8 @@ function App() {
           await reloadActive(); setModal(null); notify('Itinerary saved'); return;
         }
         if (modal.kind === 'update') {
-          await send(`/api/events/${activeEvent.id}/updates`, { ...values, createdAt: new Date().toISOString() });
-          await reloadActive(); setModal(null); notify('Update posted for guests'); return;
+          const posted = await send(`/api/events/${activeEvent.id}/updates`, { ...values, notify: values.notify === 'on', createdAt: new Date().toISOString() });
+          await reloadActive(); setModal(null); notify(posted.notified ? `Update posted · ${posted.notified} guest${posted.notified === 1 ? '' : 's'} notified` : 'Update posted for guests'); return;
         }
         if (modal.kind === 'task' || modal.kind === 'vendor' || modal.kind === 'expense') {
           const collection = { task: 'tasks', vendor: 'vendors', expense: 'expenses' }[modal.kind];
@@ -254,6 +274,7 @@ function Home({ admin, onDeleteWorkspace, events, onCreate, onDemo, onOpen }) {
     <div className="sectionhead"><h2>Your celebrations</h2><span className="muted small">{events.length} events</span></div>
     {events.length ? <div className="eventgrid">{events.map((event, index) => <EventCard key={event.id} event={event} index={index} onClick={() => onOpen(event.id)} />)}</div> : <div className="panel empty-state"><h2>Your first celebration starts here</h2><p className="muted">Create an event, add your guests, and make a little magic.</p><button className="btn primary" onClick={onCreate}>Create your first event</button></div>}
     <div className="sectionhead"><h2>Getting started</h2></div><div className="activitybox"><Activity title="Make your event yours" description="Add the schedule, venue details, and a personal welcome message." /><Activity title="Bring your people together" description="Add guests, track replies, and share their private event guide." gold /></div>
+  <TeamNotify />
   {admin?.role === 'owner' && <div className="danger-zone"><div><h3>Delete workspace</h3><p className="muted small">Permanently removes every event, guest, schedule, task, vendor, expense and all team logins — including yours. This cannot be undone.</p></div><button className="btn danger" onClick={onDeleteWorkspace}>Delete workspace…</button></div>}
   </section>;
 }
@@ -279,6 +300,7 @@ function EventDetail(props) {
   const activeFunction = (event.schedule || []).find((fn) => fn.id === functionId);
   const filtered = guests.filter((guest) => (!status || guest.status === status) && (!activeFunction || isInvited(activeFunction, guest)) && `${guest.name} ${guest.group} ${guest.contact}`.toLowerCase().includes(query.toLowerCase()));
 
+  const addChecklist = async () => { try { const result = await send(`/api/events/${event.id}/checklist`, {}); await onRefresh(); onNotify(result.added ? `${result.added} planning tasks added, dated back from your event` : 'Your checklist is already up to date'); } catch (error) { onNotify(error.message); } };
   const checkIn = async (guest) => { await update(`/api/events/${event.id}/guests/${guest.id}`, { checkedIn: !guest.checkedIn }); await onRefresh(); };
   const statusUpdate = async (guest, nextStatus) => { await update(`/api/events/${event.id}/guests/${guest.id}`, { status: nextStatus }); await onRefresh(); };
   const deleteGuest = async (guest) => { if (!window.confirm(`Remove ${guest.name} from this guest list?`)) return; await erase(`/api/events/${event.id}/guests/${guest.id}`); await onRefresh(); };
@@ -302,13 +324,13 @@ function EventDetail(props) {
   return <section className="detail-layout app-enter"><aside className="sidebar"><div className="eyebrow">Workspace</div><button className="event-select" onClick={onBack}>{event.name}　⌄</button><div className="sidemenus"><div className="sidecaption">Plan your event</div>{tabs.slice(0, 8).map((item, index) => <button className={`sidebtn ${section === item ? 'active' : ''}`} key={item} onClick={() => setSection(item)}><span>{['⌂', '♧', '⌖', '◷', '◉', '✓', '₹', '↗'][index]}</span>{item}</button>)}<div className="sidecaption">More</div><button className={`sidebtn ${section === 'Event settings' ? 'active' : ''}`} onClick={() => setSection('Event settings')}><span>⚙</span>Event settings</button></div></aside>
     <div className="detail-main"><div className="head"><div><div className="eyebrow">Event workspace</div><h1>{event.name}</h1></div><div className="detail-actions"><button className="btn outline" onClick={onShare}>↗ Share guest page</button><button className="btn primary" onClick={onAddGuest}>＋ Add guest</button></div></div>
       {section === 'Overview' && <Overview event={event} onAddGuest={onAddGuest} setSection={setSection} />}
-      {section === 'Guest list' && <GuestList event={event} guests={filtered} functionId={functionId} setFunctionId={setFunctionId} query={query} setQuery={setQuery} status={status} setStatus={setStatus} onAdd={onAddGuest} onEdit={onEditGuest} onCheckIn={checkIn} onStatus={statusUpdate} onDelete={deleteGuest} onRefresh={onRefresh} onNotify={onNotify} />}
+      {section === 'Guest list' && <GuestList shareLink={`${shareOrigin}/e/${event.shareToken}`} event={event} guests={filtered} functionId={functionId} setFunctionId={setFunctionId} query={query} setQuery={setQuery} status={status} setStatus={setStatus} onAdd={onAddGuest} onEdit={onEditGuest} onCheckIn={checkIn} onStatus={statusUpdate} onDelete={deleteGuest} onRefresh={onRefresh} onNotify={onNotify} />}
       {section === 'Travel plans' && <TravelPlans event={event} onEditGuest={onEditGuest} />}
       {section === 'Schedule' && <Schedule event={event} onAdd={onAddSchedule} onEdit={onEditSchedule} onDelete={deleteSchedule} />}
       {section === 'Live updates' && <Updates event={event} onAdd={onAddUpdate} onDelete={deleteUpdate} />}
-      {section === 'Tasks' && <TaskBoard event={event} onAdd={onAddTask} onEdit={onEditTask} onDelete={(task) => deletePlanItem('tasks', task)} onToggle={toggleTask} />}
+      {section === 'Tasks' && <TaskBoard event={event} onAdd={onAddTask} onEdit={onEditTask} onDelete={(task) => deletePlanItem('tasks', task)} onToggle={toggleTask} onChecklist={addChecklist} />}
       {section === 'Vendors & budget' && <VendorsBudget event={event} onAddVendor={onAddVendor} onEditVendor={onEditVendor} onDeleteVendor={(vendor) => deletePlanItem('vendors', vendor)} onAddExpense={onAddExpense} onEditExpense={onEditExpense} onDeleteExpense={(expense) => deletePlanItem('expenses', expense)} onBudgetSave={saveBudget} />}
-      {section === 'Guest page' && <GuestPageAdmin event={event} shareOrigin={shareOrigin} onShare={onShare} />}
+      {section === 'Guest page' && <GuestPageAdmin event={event} shareOrigin={shareOrigin} onShare={onShare} onRefresh={onRefresh} onNotify={onNotify} />}
       {section === 'Event settings' && <div className="panel"><div className="panelhead"><div><h3>Customize your celebration</h3><span className="muted small">Make the guest experience feel like yours</span></div></div><form onSubmit={saveSettings}>
         <Field label="Event name" name="name" defaultValue={event.name} required /><div className="field"><label>Event type</label><select className="select" name="type" defaultValue={event.type}>{['Wedding', 'Birthday', 'Engagement', 'Anniversary', 'Family gathering', 'Corporate event', 'Other celebration'].map((type) => <option key={type}>{type}</option>)}</select></div>
         <Field label="Hosts or names" name="hostNames" defaultValue={event.hostNames} /><Field label="Date" name="date" type="date" defaultValue={event.date} /><Field label="Location / venue" name="location" defaultValue={event.location} /><TextField label="Welcome message" name="welcome" defaultValue={event.welcome} rows={3} /><Field label="Dress code" name="dressCode" defaultValue={event.dressCode} /><Field label="Coordinator name" name="contactName" defaultValue={event.contactName} /><Field label="Coordinator phone" name="contactPhone" type="tel" defaultValue={event.contactPhone} /><Field label="Map link" name="mapUrl" type="url" defaultValue={event.mapUrl} placeholder="https://…" /><PhotoField label="Cover photo" name="cover" eventId={event.id} defaultValue={event.cover} onError={onNotify} />
@@ -349,6 +371,7 @@ function PhotoField({ label, name, eventId, defaultValue = '', onError }) {
     {safeUrl(url) && <img className="photo-preview" src={safeUrl(url)} alt="" />}
     <div className="photo-actions"><label className={`btn outline file-button ${busy ? 'busy' : ''}`}>{busy ? 'Uploading…' : url ? 'Change photo' : '＋ Add a photo'}<input type="file" accept="image/*" onChange={choose} disabled={busy || !eventId} /></label>{url && !busy && <button type="button" className="btn light" onClick={() => setUrl('')}>Remove</button>}</div></div>;
 }
+const attendingFn = (fn, guest) => { const answer = guest.fnRsvp?.[fn.id]; return answer ? answer === 'Attending' : guest.status === 'Confirmed'; };
 const isInvited = (fn, guest) => fn.audience !== 'selected' || (fn.guestIds || []).includes(guest.id);
 function AudiencePicker({ event, item }) {
   const [audience, setAudience] = useState(item?.audience === 'selected' ? 'selected' : 'all');
@@ -367,6 +390,38 @@ function AudiencePicker({ event, item }) {
       {!guests.length && <p className="muted small">Add guests first, then choose who is invited.</p>}
     </div>}
   </div>;
+}
+function CateringPanel({ event }) {
+  const guests = event.guests || []; const people = (guest) => 1 + (Number(guest.plusOnes) || 0);
+  const confirmed = guests.filter((guest) => guest.status === 'Confirmed'); const pending = guests.filter((guest) => guest.status === 'Pending');
+  const headcount = confirmed.reduce((n, guest) => n + people(guest), 0); const maybe = pending.reduce((n, guest) => n + people(guest), 0);
+  const diets = new Map(); confirmed.forEach((guest) => { const label = (guest.dietary || '').trim(); if (label) { const key = label.toLowerCase(); diets.set(key, { label, n: (diets.get(key)?.n || 0) + 1 }); } });
+  const functions = [...(event.schedule || [])].sort(sortSchedule).map((fn) => ({ fn, n: guests.filter((guest) => isInvited(fn, guest) && attendingFn(fn, guest)).reduce((sum, guest) => sum + people(guest), 0), invited: guests.filter((guest) => isInvited(fn, guest)).length }));
+  if (!guests.length) return null;
+  return <div className="panel panel-spaced"><div className="panelhead"><div><h3>Catering & headcount</h3><span className="muted small">Numbers your caterer will ask for</span></div></div>
+    <div className="budget-numbers"><div><small>Confirmed headcount</small><strong>{headcount}</strong></div><div><small>Awaiting reply (up to)</small><strong>+{maybe}</strong></div><div><small>Dietary needs</small><strong>{[...diets.values()].reduce((n, d) => n + d.n, 0)}</strong></div></div>
+    {diets.size > 0 && <div className="audience-groups">{[...diets.values()].map((d) => <span className="chip" key={d.label}>{d.label} · {d.n}</span>)}</div>}
+    {functions.length > 0 && <><div className="sidecaption cat-caption">Attending each function</div>{functions.map(({ fn, n, invited }) => <div className="cat-row" key={fn.id}><span>{fn.title}</span><span className="muted small">{invited} invited</span><b>{n}</b></div>)}</>}
+  </div>;
+}
+function CategoryBars({ expenses, money }) {
+  const totals = new Map(); expenses.forEach((expense) => { const key = (expense.category || 'Other').trim() || 'Other'; totals.set(key, (totals.get(key) || 0) + (Number(expense.amount) || 0)); });
+  const rows = [...totals.entries()].sort((a, b) => b[1] - a[1]); const max = rows[0]?.[1] || 1;
+  if (!rows.length) return null;
+  return <div className="cat-bars"><div className="sidecaption cat-caption">Spending by category</div>{rows.map(([label, amount]) => <div className="cat-bar" key={label}><div className="cat-bar-top"><span>{label}</span><b>{money(amount)}</b></div><div className="budget-track"><i style={{ width: `${Math.max(3, Math.round(amount / max * 100))}%` }} /></div></div>)}</div>;
+}
+function WishesWall({ event }) {
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [sent, setSent] = useState(false); const [extra, setExtra] = useState([]);
+  const wishes = [...(event.wishes || []), ...extra.filter((w) => !(event.wishes || []).some((x) => x.id === w.id))].slice(-12).reverse();
+  const submit = async (formEvent) => {
+    formEvent.preventDefault(); setError(''); setBusy(true); const form = formEvent.currentTarget;
+    try { const result = await send(`/api/public/${event.shareToken}/wish`, formObject(form)); setExtra((list) => [...list, result.wish]); form.reset(); setSent(true); }
+    catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  return <section className="guestpanel wishes" aria-labelledby="wishes-title"><div className="eyebrow">Blessings & wishes</div><h2 id="wishes-title">Leave a note for the couple</h2>
+    <form onSubmit={submit}><div className="field"><input className="input" name="name" placeholder="Your name" maxLength={80} required /></div><div className="field"><textarea className="textarea" name="message" rows={3} maxLength={400} placeholder="Write your wishes…" required /></div>
+      {error && <div className="form-error" role="alert">{error}</div>}{sent && <p className="muted small">Thank you — your message is on the wall ♡</p>}<button className="btn primary" disabled={busy}>{busy ? 'Sending…' : 'Send blessings ♡'}</button></form>
+    <div className="wish-list">{wishes.map((wish) => <div className="wish" key={wish.id}><p>“{wish.message}”</p><span>— {wish.name}</span></div>)}</div></section>;
 }
 function TeamPanel({ event, onNotify }) {
   const [members, setMembers] = useState(null);
@@ -395,6 +450,7 @@ function Overview({ event, onAddGuest, setSection }) {
   return <><div className="detail-banner" style={{ background: `linear-gradient(110deg,${event.accent || '#31584a'},#9aa68d 75%,#d0b48b)` }}><div className="eyebrow">{event.type || 'Celebration'}{event.hostNames ? ` · ${event.hostNames}` : ''}</div><h1>{event.name}</h1><p>{formatDate(event.date)} &nbsp;·&nbsp; {event.location || 'Location to be decided'}</p><Sparkles count={10} /><Countdown date={event.date} /></div>
     <div className="detailstats"><DetailStat label="Invited guests" value={guests.length} /><DetailStat label="Confirmed" value={confirmed} /><DetailStat label="Awaiting reply" value={guests.filter((guest) => guest.status === 'Pending').length} /><DetailStat label="Functions" value={schedule.length} /></div>
     <div className="panel panel-spaced ringpanel"><RsvpRing confirmed={confirmed} pending={guests.filter((g) => g.status === 'Pending').length} declined={guests.filter((g) => g.status === 'Declined').length} /><div className="ringlegend"><h3>RSVP pulse</h3><span><i className="dot ok" />Confirmed <b>{confirmed}</b></span><span><i className="dot wait" />Awaiting <b>{guests.filter((g) => g.status === 'Pending').length}</b></span><span><i className="dot no" />Declined <b>{guests.filter((g) => g.status === 'Declined').length}</b></span><span className="muted small">Headcount incl. plus-ones: <b>{guests.filter((g) => g.status === 'Confirmed').reduce((n, g) => n + 1 + (Number(g.plusOnes) || 0), 0)}</b></span></div></div>
+    <CateringPanel event={event} />
     <div className="detailgrid"><div className="panel"><div className="panelhead"><h3>Guest responses</h3><button className="linkbtn" onClick={() => setSection('Guest list')}>Manage →</button></div>{guests.slice(0, 5).map((guest) => <GuestLine key={guest.id} guest={guest} />)}{!guests.length && <p className="muted small">Your guest list is ready when you are.</p>}<button className="btn light full-width" onClick={onAddGuest}>＋ Add a guest</button></div>
       <div><div className="panel"><div className="panelhead"><h3>Coming up</h3><button className="linkbtn" onClick={() => setSection('Schedule')}>Full itinerary →</button></div>{schedule.slice(0, 4).map((item) => <ScheduleLine key={item.id} item={item} />)}{!schedule.length && <p className="muted small">Add your first schedule item.</p>}</div><div className="panel panel-spaced"><div className="panelhead"><h3>Latest update</h3><button className="linkbtn" onClick={() => setSection('Live updates')}>All updates →</button></div>{lastUpdate ? <Announcement item={lastUpdate} /> : <p className="muted small">Share an update with your guests.</p>}</div></div></div></>;
 }
@@ -404,10 +460,21 @@ function StatusPill({ status }) { return <span className={`pill ${status}`}>{sta
 function ScheduleLine({ item }) { return <div className="scheduleitem"><div className="stime">{item.time || formatDate(item.date)}</div><div><div className="sname">{item.title}</div><div className="sinfo">{item.date ? `${formatDate(item.date)} · ` : ''}{item.venue || ''}{item.dressCode ? ` · ${item.dressCode}` : ''}</div></div></div>; }
 function Announcement({ item }) { return <div className="notice"><b>{item.title}</b>{safeUrl(item.imageUrl) && <img className="update-photo" src={safeUrl(item.imageUrl)} alt="" loading="lazy" />}<p>{item.message}</p><span className="muted tiny">{item.createdAt ? new Date(item.createdAt).toLocaleString() : ''}</span></div>; }
 
-function GuestList({ event, guests, functionId, setFunctionId, query, setQuery, status, setStatus, onAdd, onEdit, onCheckIn, onStatus, onDelete, onRefresh, onNotify }) {
+function GuestList({ shareLink, event, guests, functionId, setFunctionId, query, setQuery, status, setStatus, onAdd, onEdit, onCheckIn, onStatus, onDelete, onRefresh, onNotify }) {
   const [importing, setImporting] = useState(false);
+  // WhatsApp click-to-chat: needs a phone number in the guest's contact (10 digits = India, or full international digits).
+  const waLink = (guest) => {
+    if (!shareLink || (guest.contact || '').includes('@')) return '';
+    const digits = (guest.contact || '').replace(/\D/g, ''); if (digits.length < 10) return '';
+    const phone = digits.length === 10 ? `91${digits}` : digits.replace(/^0+/, '');
+    const when = event.date ? ` on ${formatDate(event.date)}` : '';
+    const text = guest.status === 'Pending'
+      ? `Hi ${guest.name}, a gentle reminder to reply for ${event.name}${when}. You can RSVP and see every function here: ${shareLink}`
+      : `Hi ${guest.name}, you're warmly invited to ${event.name}${when}. See the schedule, venues and RSVP here: ${shareLink}`;
+    return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
+  };
   const exportCsv = () => {
-    const columns = ['name', 'group', 'contact', 'status', 'plusOnes', 'dietary', 'checkedIn', 'note'];
+    const columns = ['name', 'group', 'tableName', 'contact', 'status', 'plusOnes', 'dietary', 'checkedIn', 'note'];
     const quote = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
     const csv = [columns.join(','), ...(event.guests || []).map((guest) => columns.map((key) => quote(guest[key])).join(','))].join('\r\n');
     const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a');
@@ -433,7 +500,7 @@ function GuestList({ event, guests, functionId, setFunctionId, query, setQuery, 
   };
   return <div className="panel"><div className="panelhead"><div><h3>Guest list</h3><span className="muted small">{event.guests?.length || 0} guests · {(event.guests || []).filter((guest) => guest.checkedIn).length} checked in</span></div><button className="btn primary" onClick={onAdd}>＋ Add guest</button></div>
     <div className="tabletools"><input className="input" placeholder="Search guests or groups…" value={query} onChange={(eventValue) => setQuery(eventValue.target.value)} /><select className="select status-filter" value={status} onChange={(eventValue) => setStatus(eventValue.target.value)}><option value="">All responses</option><option>Confirmed</option><option>Pending</option><option>Declined</option></select>{(event.schedule || []).length > 0 && <select className="select status-filter" value={functionId} onChange={(changeEvent) => setFunctionId(changeEvent.target.value)} aria-label="Filter by function"><option value="">All functions</option>{[...(event.schedule || [])].sort(sortSchedule).map((fn) => <option key={fn.id} value={fn.id}>{fn.title}</option>)}</select>}<label className={`btn outline file-button ${importing ? 'busy' : ''}`}>{importing ? 'Importing…' : 'Import CSV'}<input type="file" accept=".csv,text/csv" onChange={importCsv} disabled={importing} /></label><button className="btn outline" onClick={exportCsv}>Export CSV</button></div>
-    <div className="tablewrap"><table className="data-table"><thead><tr><th>Guest</th><th>Group</th><th>RSVP</th><th>Guests</th><th>Travel plan</th><th>Check-in</th><th></th></tr></thead><tbody>{guests.map((guest) => <tr key={guest.id}><td>{guest.name}<br /><span className="muted">{guest.contact || ''}</span></td><td>{guest.group || '—'}</td><td><select className="select status-select" value={guest.status} onChange={(eventValue) => onStatus(guest, eventValue.target.value)}><option>Confirmed</option><option>Pending</option><option>Declined</option></select></td><td>{1 + (Number(guest.plusOnes) || 0)}</td><td>{guest.travel?.arrivalDate ? `${formatDate(guest.travel.arrivalDate)} · ${guest.travel.arrivalMode || 'Mode not set'}` : 'Not shared'}</td><td><button className={`btn ${guest.checkedIn ? 'light' : 'outline'} checkin-btn`} onClick={() => onCheckIn(guest)}>{guest.checkedIn ? '✓ Here' : 'Check in'}</button></td><td className="row-actions"><button className="iconbtn" title="Edit guest" onClick={() => onEdit(guest)}>✎</button><button className="iconbtn" title="Remove guest" onClick={() => onDelete(guest)}>×</button></td></tr>)}{!guests.length && <tr><td colSpan="7" className="muted">No guests match. Add someone to get started.</td></tr>}</tbody></table></div>
+    <div className="tablewrap"><table className="data-table"><thead><tr><th>Guest</th><th>Group</th><th>RSVP</th><th>Guests</th><th>Travel plan</th><th>Check-in</th><th></th></tr></thead><tbody>{guests.map((guest) => <tr key={guest.id}><td>{guest.name}<br /><span className="muted">{guest.contact || ''}</span></td><td>{guest.group || '—'}{guest.tableName && <><br /><span className="muted">{guest.tableName}</span></>}</td><td><select className="select status-select" value={guest.status} onChange={(eventValue) => onStatus(guest, eventValue.target.value)}><option>Confirmed</option><option>Pending</option><option>Declined</option></select></td><td>{1 + (Number(guest.plusOnes) || 0)}</td><td>{guest.travel?.arrivalDate ? `${formatDate(guest.travel.arrivalDate)} · ${guest.travel.arrivalMode || 'Mode not set'}` : 'Not shared'}</td><td><button className={`btn ${guest.checkedIn ? 'light' : 'outline'} checkin-btn`} onClick={() => onCheckIn(guest)}>{guest.checkedIn ? '✓ Here' : 'Check in'}</button></td><td className="row-actions">{waLink(guest) && <a className="iconbtn" title={guest.status === 'Pending' ? 'Send reminder on WhatsApp' : 'Message on WhatsApp'} href={waLink(guest)} target="_blank" rel="noreferrer">💬</a>}<button className="iconbtn" title="Edit guest" onClick={() => onEdit(guest)}>✎</button><button className="iconbtn" title="Remove guest" onClick={() => onDelete(guest)}>×</button></td></tr>)}{!guests.length && <tr><td colSpan="7" className="muted">No guests match. Add someone to get started.</td></tr>}</tbody></table></div>
   </div>;
 }
 function parseCsv(text) {
@@ -486,7 +553,7 @@ function TravelPlans({ event, onEditGuest }) {
 function Schedule({ event, onAdd, onEdit, onDelete }) {
   const items = [...(event.schedule || [])].sort(sortSchedule); const guests = event.guests || [];
   return <div className="panel"><div className="panelhead"><div><h3>Functions & itinerary</h3><span className="muted small">Haldi, tilak, mehendi, wedding, reception — each with its own venue and guest list</span></div><button className="btn primary" onClick={onAdd}>＋ Add function</button></div>
-    {items.map((item) => { const invited = guests.filter((guest) => isInvited(item, guest)); const coming = invited.filter((guest) => guest.status === 'Confirmed').reduce((n, guest) => n + 1 + (Number(guest.plusOnes) || 0), 0);
+    {items.map((item) => { const invited = guests.filter((guest) => isInvited(item, guest)); const coming = invited.filter((guest) => attendingFn(item, guest)).reduce((n, guest) => n + 1 + (Number(guest.plusOnes) || 0), 0);
       return <div className="guestrow schedule-row" key={item.id}><div className="schedule-row-main"><div className="stime">{item.time || formatDate(item.date)}</div><div><b>{item.title}</b><small>{item.date ? `${formatDate(item.date)} · ` : ''}{item.venue || 'Venue to be decided'}{item.dressCode ? ` · Dress: ${item.dressCode}` : ''}{item.description ? ` · ${item.description}` : ''}</small>
         <div className="fn-meta"><span className={`pill ${item.audience === 'selected' ? 'Pending' : 'Confirmed'}`}>{item.audience === 'selected' ? `Selected · ${invited.length}` : 'Everyone'}</span><span className="muted tiny">{invited.length} invited · {coming} attending</span>{safeUrl(item.mapUrl) && <a className="linkbtn tiny" href={safeUrl(item.mapUrl)} target="_blank" rel="noreferrer">Map ↗</a>}</div></div></div><div><button className="iconbtn" onClick={() => onEdit(item)} title="Edit">✎</button><button className="iconbtn" onClick={() => onDelete(item)} title="Delete">×</button></div></div>; })}
     {!items.length && <p className="muted small">No functions yet. Add your first one — for example Haldi, Mehendi or the Wedding ceremony.</p>}
@@ -498,11 +565,11 @@ function Updates({ event, onAdd, onDelete }) {
     {!event.updates?.length && <p className="muted small">No announcements yet. Post a note when guests need to know something.</p>}
   </div>;
 }
-function TaskBoard({ event, onAdd, onEdit, onDelete, onToggle }) {
+function TaskBoard({ event, onAdd, onEdit, onDelete, onToggle, onChecklist }) {
   const [filter, setFilter] = useState('Open');
   const tasks = [...(event.tasks || [])].filter((task) => filter === 'All' || (filter === 'Open' ? task.status !== 'Done' : task.status === 'Done')).sort((a, b) => (a.dueDate || '').localeCompare(b.dueDate || ''));
   const open = (event.tasks || []).filter((task) => task.status !== 'Done').length;
-  return <div className="panel"><div className="panelhead"><div><h3>Planning tasks</h3><span className="muted small">{open} open · Assign owners and due dates</span></div><button className="btn primary" onClick={onAdd}>＋ Add task</button></div>
+  return <div className="panel"><div className="panelhead"><div><h3>Planning tasks</h3><span className="muted small">{open} open · Assign owners and due dates</span></div><div className="detail-actions"><button className="btn outline" onClick={onChecklist}>✦ Wedding checklist</button><button className="btn primary" onClick={onAdd}>＋ Add task</button></div></div>
     <div className="tabs task-filters">{['Open', 'Done', 'All'].map((option) => <button className={`daytab ${filter === option ? 'active' : ''}`} key={option} onClick={() => setFilter(option)}>{option}</button>)}</div>
     {tasks.map((task) => <div className={`task-row ${task.status === 'Done' ? 'task-done' : ''}`} key={task.id}><button className={`task-check ${task.status === 'Done' ? 'checked' : ''}`} onClick={() => onToggle(task)} aria-label={task.status === 'Done' ? 'Reopen task' : 'Complete task'}>{task.status === 'Done' ? '✓' : ''}</button><div className="task-copy"><b>{task.title}</b><small>{[task.category, task.owner ? `Owner: ${task.owner}` : '', task.dueDate ? `Due ${formatDate(task.dueDate)}` : ''].filter(Boolean).join(' · ')}</small></div><span className={`priority ${String(task.priority || 'Normal').toLowerCase()}`}>{task.priority || 'Normal'}</span><button className="iconbtn" onClick={() => onEdit(task)} title="Edit task">✎</button><button className="iconbtn" onClick={() => onDelete(task)} title="Delete task">×</button></div>)}
     {!tasks.length && <p className="muted small">{filter === 'Open' ? 'No open tasks. Add one to keep the planning moving.' : 'Nothing in this view yet.'}</p>}
@@ -518,7 +585,7 @@ function VendorsBudget({ event, onAddVendor, onEditVendor, onDeleteVendor, onAdd
   return <div className="vendorbudget-grid"><section className="panel budget-panel"><div className="panelhead"><div><h3>Budget overview</h3><span className="muted small">Track estimates, recorded costs, and payments</span></div></div>
     <form className="budget-form" onSubmit={onBudgetSave}><Field label="Target budget (₹)" name="budget" type="number" min="0" defaultValue={event.budget || 0} /><button className="btn outline">Save target</button></form>
     <div className="budget-numbers"><div><small>Recorded expenses</small><strong>{money(spent)}</strong></div><div><small>Paid</small><strong>{money(paid)}</strong></div><div><small>Remaining</small><strong className={remaining < 0 ? 'over-budget' : ''}>{money(remaining)}</strong></div></div>
-    <div className="budget-track"><i style={{ width: `${budget ? Math.min(100, Math.round(spent / budget * 100)) : 0}%` }} /></div><div className="budget-foot">{budget ? `${Math.round(spent / budget * 100)}% of target used` : 'Set a target budget to see progress'}</div>
+    <div className="budget-track"><i style={{ width: `${budget ? Math.min(100, Math.round(spent / budget * 100)) : 0}%` }} /></div><div className="budget-foot">{budget ? `${Math.round(spent / budget * 100)}% of target used` : 'Set a target budget to see progress'}</div><CategoryBars expenses={expenses} money={money} />
     <div className="panelhead expense-heading"><div><h3>Expenses</h3><span className="muted small">{expenses.length} recorded</span></div><button className="btn primary" onClick={onAddExpense}>＋ Add expense</button></div>
     {expenses.map((expense) => <div className="expense-row" key={expense.id}><div><b>{expense.title}</b><small>{[expense.category, vendorName(expense.vendorId), expense.dueDate ? formatDate(expense.dueDate) : ''].filter(Boolean).join(' · ')}</small></div><strong>{money(expense.amount)}</strong><span className={`pill ${expense.status === 'Paid' ? 'Confirmed' : 'Pending'}`}>{expense.status || 'Planned'}</span><button className="iconbtn" onClick={() => onEditExpense(expense)} title="Edit expense">✎</button><button className="iconbtn" onClick={() => onDeleteExpense(expense)} title="Delete expense">×</button></div>)}
     {!expenses.length && <p className="muted small">Add expenses as you receive quotes and invoices.</p>}
@@ -527,10 +594,14 @@ function VendorsBudget({ event, onAddVendor, onEditVendor, onDeleteVendor, onAdd
     {!vendors.length && <p className="muted small">Add caterers, venues, decorators, photographers, and other vendors.</p>}
   </section></div>;
 }
-function GuestPageAdmin({ event, shareOrigin, onShare }) {
+function GuestPageAdmin({ event, shareOrigin, onShare, onRefresh, onNotify }) {
+  const removeWish = async (wish) => { if (!window.confirm(`Remove the message from ${wish.name}?`)) return; await erase(`/api/events/${event.id}/wishes/${wish.id}`); await onRefresh(); onNotify('Message removed'); };
   const link = `${shareOrigin}/e/${event.shareToken}`;
   return <div className="panel"><div className="panelhead"><div><h3>Your guest page</h3><span className="muted small">A private, shareable event guide</span></div><button className="btn primary" onClick={onShare}>↗ Copy guest link</button></div>
     <p className="muted small">Guests can see your welcome message, itinerary, venue details, and live updates. Their guest list remains private.</p><div className="shareline"><input className="input" readOnly value={link} /><button className="btn outline" onClick={onShare}>Copy link</button><a className="btn light" target="_blank" rel="noreferrer" href={link}>Preview page</a><a className="btn light" target="_blank" rel="noreferrer" href={`https://wa.me/?text=${encodeURIComponent(`You’re invited to ${event.name}. Your private guide: ${link}`)}`}>Share on WhatsApp</a></div>
+    <hr className="rule" /><h3>Blessings from guests</h3><p className="muted small">Messages guests leave on the guest page. Remove anything you don’t want shown.</p>
+    {[...(event.wishes || [])].reverse().map((wish) => <div className="guestrow" key={wish.id}><div className="update-grow"><b>{wish.name}</b><small>{wish.message}</small></div><button className="iconbtn" aria-label="Remove message" onClick={() => removeWish(wish)}>×</button></div>)}
+    {!(event.wishes || []).length && <p className="muted small">No messages yet — they’ll appear here once guests start writing.</p>}
   </div>;
 }
 
@@ -539,12 +610,14 @@ function GuestPage({ event, onRsvp }) {
   const nameKey = `mehfil-name-${event.shareToken}`;
   const [mine, setMine] = useState(null);
   const [lookupMsg, setLookupMsg] = useState('');
+  const [me, setMe] = useState(null);
+  const showLookup = event.hasPrivateFunctions || (event.schedule || []).length > 1;
   const lookup = async (name) => {
     setLookupMsg('');
-    try { const result = await send(`/api/public/${event.shareToken}/my-functions`, { name }); setMine(result.schedule); try { window.localStorage.setItem(nameKey, name); } catch { /* storage unavailable */ } setLookupMsg(result.found ? `Welcome, ${name} — your functions are shown below.` : 'We couldn’t find that name on the guest list. Please check the spelling or ask your host.'); }
+    try { const result = await send(`/api/public/${event.shareToken}/my-functions`, { name }); setMine(result.schedule); setMe(result.found ? { name: result.name || name, responses: result.responses || {} } : null); try { window.localStorage.setItem(nameKey, name); } catch { /* storage unavailable */ } setLookupMsg(result.found ? `Welcome, ${name} — your functions are shown below.` : 'We couldn’t find that name on the guest list. Please check the spelling or ask your host.'); }
     catch (error) { setLookupMsg(error.message); }
   };
-  useEffect(() => { try { const saved = window.localStorage.getItem(nameKey); if (saved && event.hasPrivateFunctions) lookup(saved); } catch { /* storage unavailable */ } }, [event.shareToken, event.hasPrivateFunctions]);
+  useEffect(() => { try { const saved = window.localStorage.getItem(nameKey); if (saved && showLookup) lookup(saved); } catch { /* storage unavailable */ } }, [event.shareToken, showLookup]);
   const travelKey = `mehfil-travel-${event.shareToken}`;
   const [travelOpen, setTravelOpen] = useState(() => { try { return window.localStorage.getItem(travelKey) !== 'saved' && !window.sessionStorage.getItem(`${travelKey}-dismissed`); } catch { return true; } });
   const [travelState, setTravelState] = useState(() => { try { return window.localStorage.getItem(travelKey) === 'saved' ? 'Your travel plan has been shared with the hosts.' : ''; } catch { return ''; } });
@@ -561,20 +634,25 @@ function GuestPage({ event, onRsvp }) {
     catch (error) { setTravelError(error.message); }
     finally { setTravelSaving(false); }
   };
+  const answerFn = async (fnId, answer) => {
+    try { const result = await send(`/api/public/${event.shareToken}/function-rsvp`, { name: me.name, responses: { [fnId]: answer } }); setMe({ ...me, responses: result.responses }); setLookupMsg('Thank you — your reply is saved ✓'); }
+    catch (error) { setLookupMsg(error.message); }
+  };
   const deferTravel = () => { try { window.sessionStorage.setItem(`${travelKey}-dismissed`, '1'); } catch { /* Continue if session storage is unavailable. */ } setTravelOpen(false); };
   return <><div className="guest-page"><section className="guest-wrap app-enter"><div className="hero" style={{ background: `linear-gradient(100deg,${event.accent || '#31584a'}dd,${event.accent || '#31584a'}55),linear-gradient(130deg,#b19477,#d7c19f 53%,#ae8275)` }}>
       {cover && <img className="heroimg" src={cover} alt="" />}<Sparkles count={22} /><div className="heroinner"><div className="eyebrow">{event.welcome || 'With all our love,'}</div><h1>{event.hostNames || event.name}</h1><p>{event.hostNames ? event.name : 'We would love for you to join us.'}</p><div className="herodate">{formatDate(event.date)} &nbsp; · &nbsp; {event.location || 'Location details to follow'}</div><Countdown date={event.date} /><button className="btn hero-primary" onClick={() => scrollTo('rsvpbar')}>Kindly RSVP &nbsp;→</button><button className="btn hero-secondary" onClick={() => scrollTo('guestSchedule')}>Explore the celebration</button></div>
     </div>
+    <GuestNotify shareToken={event.shareToken} guestName={me?.name} />
     <div className="travel-cta"><div><b>Getting here and heading home?</b><span>{travelState || 'Share arrival and return dates so your hosts can help plan.'}</span></div><button className="btn outline" onClick={() => { setTravelError(''); setTravelOpen(true); }}>Share travel plan →</button></div>
     <div className="guestgrid"><section className="guestpanel" id="guestSchedule"><div className="eyebrow">The days ahead</div><h2>Celebrate with us</h2><div className="tabs"><button className={`daytab ${selectedDay === 'all' ? 'active' : ''}`} onClick={() => setSelectedDay('all')}>All celebrations</button>{dates.map((date) => <button className={`daytab ${selectedDay === date ? 'active' : ''}`} key={date} onClick={() => setSelectedDay(date)}>{formatDate(date)}</button>)}</div>
-        {event.hasPrivateFunctions && <form className="lookup" onSubmit={(submitEvent) => { submitEvent.preventDefault(); lookup(String(new FormData(submitEvent.currentTarget).get('name') || '').trim()); }}><label htmlFor="lookup-name">Invited to a private function?</label><div className="lookup-row"><input className="input" id="lookup-name" name="name" placeholder="Enter your name as on the invitation" required /><button className="btn primary">Show mine</button></div>{lookupMsg && <p className="muted tiny">{lookupMsg}</p>}</form>}
-        {schedule.map((item, index) => <div className="guesttimeline" key={item.id} style={{ '--i': index }}><div className="guesttime">{item.time || ''}</div><div className="timelinepin" /><div><div className="guestactivity">{item.title}</div><div className="guestinfo">{item.venue || ''}{item.venue && item.dressCode ? ' · ' : ''}{item.dressCode || ''}{item.description && <><br />{item.description}</>}</div>{safeUrl(item.mapUrl) && <a className="linkbtn addcal" href={safeUrl(item.mapUrl)} target="_blank" rel="noreferrer">Directions ↗</a>}{item.date && <button className="linkbtn addcal" onClick={() => calendarFile(event, item)}>＋ Add to calendar</button>}</div></div>)}{!schedule.length && <p className="muted small">The itinerary will be shared soon.</p>}
+        {showLookup && <form className="lookup" onSubmit={(submitEvent) => { submitEvent.preventDefault(); lookup(String(new FormData(submitEvent.currentTarget).get('name') || '').trim()); }}><label htmlFor="lookup-name">Find your invitation</label><p className="muted tiny lookup-help">Enter your name to see your functions and let your hosts know which ones you’ll attend.</p><div className="lookup-row"><input className="input" id="lookup-name" name="name" placeholder="Enter your name as on the invitation" required /><button className="btn primary">Show mine</button></div>{lookupMsg && <p className="muted tiny">{lookupMsg}</p>}</form>}
+        {schedule.map((item, index) => <div className="guesttimeline" key={item.id} style={{ '--i': index }}><div className="guesttime">{item.time || ''}</div><div className="timelinepin" /><div><div className="guestactivity">{item.title}</div><div className="guestinfo">{item.venue || ''}{item.venue && item.dressCode ? ' · ' : ''}{item.dressCode || ''}{item.description && <><br />{item.description}</>}</div>{safeUrl(item.mapUrl) && <a className="linkbtn addcal" href={safeUrl(item.mapUrl)} target="_blank" rel="noreferrer">Directions ↗</a>}{me && <div className="fn-rsvp" role="group" aria-label={`Your reply for ${item.title}`}>{['Attending', 'Declined'].map((answer) => <button type="button" key={answer} className={`fn-btn ${me.responses[item.id] === answer ? `on ${answer}` : ''}`} onClick={() => answerFn(item.id, answer)}>{answer === 'Attending' ? '✓ Attending' : 'Can’t make it'}</button>)}</div>}{item.date && <button className="linkbtn addcal" onClick={() => calendarFile(event, item)}>＋ Add to calendar</button>}</div></div>)}{!schedule.length && <p className="muted small">The itinerary will be shared soon.</p>}
       </section><section className="guestpanel"><div className="eyebrow">A little note</div><h2>For our lovely guests</h2>{latest && <div className="guestannounce"><div className="announcetop"><span>✦ LIVE UPDATE</span><span>{new Date(latest.createdAt).toLocaleString()}</span></div>{safeUrl(latest.imageUrl) && <img className="update-photo" src={safeUrl(latest.imageUrl)} alt="" loading="lazy" />}<p><b>{latest.title}</b><br />{latest.message}</p></div>}
         <div className="infoitem"><div className="infoicon">⌖</div><div><b>{event.location || 'Venue details to follow'}</b><span>{mapLink && <><br /><a className="linkbtn" href={mapLink} target="_blank" rel="noreferrer">Get directions →</a></>}</span></div></div>
         {event.dressCode && <InfoItem icon="♧" title="Dress code" value={event.dressCode} />}{(event.contactName || event.contactPhone) && <InfoItem icon="♡" title="Need a hand?" value={<>{event.contactName}{event.contactPhone && <><br /><a href={`tel:${event.contactPhone}`}>{event.contactPhone}</a></>}</>} />}
         <InfoItem icon="✉" title="With love" value={event.welcome || 'We are so happy to celebrate with you.'} />
       </section></div>
-    <div className="rsvpbar" id="rsvpbar"><div><h2>Will you join us?</h2><p>Let your hosts know so they can save your place.</p></div><div className="rsvpactions"><button className="btn primary" onClick={() => onRsvp(true)}>Joyfully accept ♡</button><button className="btn outline" onClick={() => onRsvp(false)}>Regretfully decline</button></div></div><div className="footnote">Made with love on Mehfil</div>
+    <div className="rsvpbar" id="rsvpbar"><div><h2>Will you join us?</h2><p>Let your hosts know so they can save your place.</p></div><div className="rsvpactions"><button className="btn primary" onClick={() => onRsvp(true)}>Joyfully accept ♡</button><button className="btn outline" onClick={() => onRsvp(false)}>Regretfully decline</button></div></div><WishesWall event={event} /><div className="footnote">Made with love on Mehfil</div>
   </section></div>{travelOpen && <TravelPopup onSubmit={submitTravel} onLater={deferTravel} error={travelError} saving={travelSaving} />}</>;
 }
 function TravelPopup({ onSubmit, onLater, error, saving }) {
@@ -589,9 +667,9 @@ function Modal({ kind, item, attending, event, onClose, onSubmit, onError }) {
   return <div className="modalbg open" onMouseDown={(eventValue) => eventValue.target === eventValue.currentTarget && onClose()}><div className="modal app-enter" role="dialog" aria-modal="true" aria-labelledby="modal-title"><div className="eyebrow">Mehfil workspace</div><h2 id="modal-title">{title}</h2><p>{description}</p>
     <form onSubmit={submit}>
       {kind === 'event' && <><Field label="Event name" name="name" placeholder="e.g. Aanya & Karan’s wedding" required /><div className="field"><label>Event type</label><select name="type" className="select" defaultValue="Wedding">{['Wedding', 'Birthday', 'Engagement', 'Anniversary', 'Family gathering', 'Corporate event', 'Other celebration'].map((type) => <option key={type}>{type}</option>)}</select></div><Field label="Date" name="date" type="date" /><Field label="Location" name="location" placeholder="City or venue" /></>}
-      {kind === 'guest' && <><Field label="Guest name" name="name" defaultValue={item?.name} placeholder="Full name" required /><Field label="Family or group" name="group" defaultValue={item?.group} placeholder="e.g. Bride’s family" /><Field label="Email or phone" name="contact" defaultValue={item?.contact} placeholder="Optional contact details" /><Field label="Additional guests" name="plusOnes" type="number" defaultValue={item?.plusOnes || 0} min="0" /><Field label="Dietary requirements" name="dietary" defaultValue={item?.dietary} placeholder="Optional" /><div className="field"><label>RSVP status</label><select name="status" className="select" defaultValue={item?.status || 'Pending'}><option>Pending</option><option>Confirmed</option><option>Declined</option></select></div><Field label="Private note" name="note" defaultValue={item?.note} placeholder="Admin only" /><hr className="rule" /><h3>Travel plan · admin only</h3><Field label="Arrival date" name="arrivalDate" type="date" defaultValue={item?.travel?.arrivalDate} /><Field label="Arrival time" name="arrivalTime" type="time" defaultValue={item?.travel?.arrivalTime} /><ModeField label="Arrival mode" name="arrivalMode" defaultValue={item?.travel?.arrivalMode} /><Field label="Airport or station" name="arrivalPlace" defaultValue={item?.travel?.arrivalPlace} /><Field label="Flight or train number" name="serviceNumber" defaultValue={item?.travel?.serviceNumber} /><Field label="Return date" name="returnDate" type="date" defaultValue={item?.travel?.returnDate} /><Field label="Return time" name="returnTime" type="time" defaultValue={item?.travel?.returnTime} /><ModeField label="Return mode" name="returnMode" defaultValue={item?.travel?.returnMode} /><Field label="Return airport or station" name="returnPlace" defaultValue={item?.travel?.returnPlace} /></>}
+      {kind === 'guest' && <><Field label="Guest name" name="name" defaultValue={item?.name} placeholder="Full name" required /><Field label="Family or group" name="group" defaultValue={item?.group} placeholder="e.g. Bride’s family" /><Field label="Email or phone" name="contact" defaultValue={item?.contact} placeholder="Optional contact details" /><Field label="Additional guests" name="plusOnes" type="number" defaultValue={item?.plusOnes || 0} min="0" /><Field label="Dietary requirements" name="dietary" defaultValue={item?.dietary} placeholder="Optional" /><Field label="Table / seating" name="tableName" defaultValue={item?.tableName} placeholder="e.g. Table 4" /><div className="field"><label>RSVP status</label><select name="status" className="select" defaultValue={item?.status || 'Pending'}><option>Pending</option><option>Confirmed</option><option>Declined</option></select></div><Field label="Private note" name="note" defaultValue={item?.note} placeholder="Admin only" /><hr className="rule" /><h3>Travel plan · admin only</h3><Field label="Arrival date" name="arrivalDate" type="date" defaultValue={item?.travel?.arrivalDate} /><Field label="Arrival time" name="arrivalTime" type="time" defaultValue={item?.travel?.arrivalTime} /><ModeField label="Arrival mode" name="arrivalMode" defaultValue={item?.travel?.arrivalMode} /><Field label="Airport or station" name="arrivalPlace" defaultValue={item?.travel?.arrivalPlace} /><Field label="Flight or train number" name="serviceNumber" defaultValue={item?.travel?.serviceNumber} /><Field label="Return date" name="returnDate" type="date" defaultValue={item?.travel?.returnDate} /><Field label="Return time" name="returnTime" type="time" defaultValue={item?.travel?.returnTime} /><ModeField label="Return mode" name="returnMode" defaultValue={item?.travel?.returnMode} /><Field label="Return airport or station" name="returnPlace" defaultValue={item?.travel?.returnPlace} /></>}
       {kind === 'schedule' && <><Field label="Function or activity" name="title" defaultValue={item?.title} placeholder="e.g. Mehndi in the garden" required /><Field label="Date" name="date" type="date" defaultValue={item?.date || event?.date} /><Field label="Time" name="time" defaultValue={item?.time} placeholder="e.g. 4:30 PM" /><Field label="Venue / location" name="venue" defaultValue={item?.venue} placeholder="e.g. Garden Courtyard, Samode Palace" /><Field label="Map link (optional)" name="mapUrl" type="url" defaultValue={item?.mapUrl} placeholder="https://maps.google.com/…" /><AudiencePicker event={event} item={item} /><Field label="Dress code" name="dressCode" defaultValue={item?.dressCode} placeholder="Optional" /><Field label="Notes" name="description" defaultValue={item?.description} placeholder="Optional details" /></>}
-      {kind === 'update' && <><Field label="Headline" name="title" placeholder="e.g. Venue update" required /><PhotoField label="Photo (optional)" name="imageUrl" eventId={event?.id} onError={onError} /><TextField label="Message for guests" name="message" rows={4} placeholder="Write your update…" required /></>}
+      {kind === 'update' && <><Field label="Headline" name="title" placeholder="e.g. Venue update" required /><PhotoField label="Photo (optional)" name="imageUrl" eventId={event?.id} onError={onError} /><TextField label="Message for guests" name="message" rows={4} placeholder="Write your update…" required /><label className="checkbox-label"><input name="notify" type="checkbox" defaultChecked /> Send a notification with sound to guests who turned them on</label></>}
       {kind === 'task' && <><Field label="Task" name="title" defaultValue={item?.title} placeholder="e.g. Confirm the florist" required /><Field label="Category" name="category" defaultValue={item?.category} placeholder="e.g. Decor" /><Field label="Owner" name="owner" defaultValue={item?.owner} placeholder="Who is handling this?" /><Field label="Due date" name="dueDate" type="date" defaultValue={item?.dueDate} /><div className="field"><label>Priority</label><select className="select" name="priority" defaultValue={item?.priority || 'Normal'}><option>Low</option><option>Normal</option><option>High</option></select></div><div className="field"><label>Status</label><select className="select" name="status" defaultValue={item?.status || 'To do'}><option>To do</option><option>In progress</option><option>Done</option></select></div><Field label="Notes" name="note" defaultValue={item?.note} placeholder="Optional" /></>}
       {kind === 'vendor' && <><Field label="Vendor or business name" name="name" defaultValue={item?.name} placeholder="e.g. Marigold Events" required /><Field label="Category" name="category" defaultValue={item?.category} placeholder="Venue, catering, decor…" /><Field label="Contact details" name="contact" defaultValue={item?.contact} placeholder="Phone or email" /><div className="field"><label>Status</label><select className="select" name="status" defaultValue={item?.status || 'Considering'}><option>Considering</option><option>Contacted</option><option>Booked</option><option>Paid</option><option>Cancelled</option></select></div><Field label="Quote (₹)" name="quoted" type="number" min="0" defaultValue={item?.quoted || 0} /><Field label="Paid to vendor (₹)" name="paid" type="number" min="0" defaultValue={item?.paid || 0} /><Field label="Notes" name="note" defaultValue={item?.note} placeholder="Contract details, follow-up…" /></>}
       {kind === 'expense' && <><Field label="Expense name" name="title" defaultValue={item?.title} placeholder="e.g. Floral advance" required /><Field label="Category" name="category" defaultValue={item?.category} placeholder="Venue, food, decor…" /><Field label="Amount (₹)" name="amount" type="number" min="0" defaultValue={item?.amount || 0} required /><div className="field"><label>Vendor</label><select className="select" name="vendorId" defaultValue={item?.vendorId || ''}><option value="">No linked vendor</option>{(event?.vendors || []).map((vendor) => <option value={vendor.id} key={vendor.id}>{vendor.name}</option>)}</select></div><div className="field"><label>Payment status</label><select className="select" name="status" defaultValue={item?.status || 'Planned'}><option>Planned</option><option>Due</option><option>Paid</option></select></div><Field label="Due date" name="dueDate" type="date" defaultValue={item?.dueDate} /><Field label="Notes" name="note" defaultValue={item?.note} placeholder="Invoice or payment details" /></>}

@@ -62,8 +62,12 @@ create table if not exists public.guests (
   rsvp_note         text not null default '',
   rsvp_updated_at   timestamptz,
   travel            jsonb,                              -- arrival/return details
-  travel_updated_at timestamptz
+  travel_updated_at timestamptz,
+  fn_rsvp           jsonb not null default '{}'::jsonb,  -- per-function answers: { functionId: Attending | Declined }
+  table_name        text not null default ''             -- seating, e.g. "Table 4"
 );
+alter table public.guests add column if not exists fn_rsvp jsonb not null default '{}'::jsonb;
+alter table public.guests add column if not exists table_name text not null default '';
 
 create table if not exists public.schedule_items (
   id          text primary key,
@@ -93,6 +97,16 @@ create table if not exists public.updates (
   created_at timestamptz not null default now()
 );
 alter table public.updates add column if not exists image_url text not null default '';  -- photo on a live update
+
+-- Blessings / wishes left by guests on the guest page.
+create table if not exists public.wishes (
+  id         text primary key,
+  event_id   text not null references public.events(id) on delete cascade,
+  seq        bigint generated always as identity,
+  name       text not null default '',
+  message    text not null default '',
+  created_at timestamptz not null default now()
+);
 
 create table if not exists public.tasks (
   id       text primary key,
@@ -161,9 +175,26 @@ drop index if exists public.updates_event_idx;
 drop index if exists public.tasks_event_idx;
 drop index if exists public.vendors_event_idx;
 drop index if exists public.expenses_event_idx;
+-- Web Push: browsers/phones that opted in to notifications.
+--   audience 'guest' = a guest of event_id (gets live updates); 'team' = a signed-in team member (gets RSVP alerts).
+create table if not exists public.push_subscriptions (
+  id         text primary key,
+  endpoint   text not null unique,
+  p256dh     text not null,
+  auth       text not null,
+  audience   text not null default 'guest',
+  event_id   text references public.events(id) on delete cascade,
+  user_id    uuid references auth.users(id) on delete cascade,
+  guest_name text not null default '',
+  created_at timestamptz not null default now()
+);
+create index if not exists push_subscriptions_event_idx on public.push_subscriptions(event_id) where audience = 'guest';
+create index if not exists push_subscriptions_user_idx  on public.push_subscriptions(user_id) where audience = 'team';
+
 create index if not exists guests_event_seq_idx         on public.guests(event_id, seq);
 create index if not exists schedule_items_event_seq_idx on public.schedule_items(event_id, seq);
 create index if not exists updates_event_seq_idx        on public.updates(event_id, seq);
+create index if not exists wishes_event_seq_idx         on public.wishes(event_id, seq);
 create index if not exists tasks_event_seq_idx          on public.tasks(event_id, seq);
 create index if not exists vendors_event_seq_idx        on public.vendors(event_id, seq);
 create index if not exists expenses_event_seq_idx       on public.expenses(event_id, seq);
@@ -181,4 +212,6 @@ alter table public.updates        enable row level security;
 alter table public.tasks          enable row level security;
 alter table public.vendors        enable row level security;
 alter table public.expenses       enable row level security;
+alter table public.wishes         enable row level security;
+alter table public.push_subscriptions enable row level security;
 alter table public.event_members  enable row level security;

@@ -52,6 +52,17 @@ Run `npm run build`, then `npm start`, and open `http://127.0.0.1:4173`.
 - Motion for page entry, event cards, schedule items, and dialogs. Reduced-motion preferences are honored.
 - Phone-width layout by default, including on desktop preview.
 
+## More features
+
+- **Functions:** each celebration can have many functions (haldi, mehendi, sangeet, wedding, reception), each with its own venue, map link and invited guests. Guests look themselves up by name to see their functions and reply Attending / Can't make it for each one.
+- **WhatsApp:** one-tap invitation or reminder message per guest (uses the phone number in the guest's contact).
+- **Wedding checklist:** one click adds a 24-step planning checklist with due dates counted back from the event date.
+- **Catering & headcount:** confirmed headcount, dietary needs and attendance per function. Budget view shows spending by category.
+- **Seating:** a table/seating label per guest, included in the CSV export.
+- **Blessings wall:** guests leave messages on the guest page; hosts can remove any.
+- **Push notifications:** guests can turn on live-update notifications (sound + vibration, works with the app closed); hosts get RSVP and blessing alerts. Needs `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` (`npx web-push generate-vapid-keys`). iPhone: add Mehfil to the Home Screen first.
+- **Teams, photos, dark mode, installable PWA, delete workspace.**
+
 ## Sharing
 
 For local use, `npm run dev` listens on this computer. For people on the same Wi-Fi, use `npm run dev:lan` and share the app origin shown in the browser. For a built deployment, set `HOST=0.0.0.0` and `PUBLIC_URL` to the public HTTPS origin, then run `npm start` behind an HTTPS reverse proxy. The app does not send SMS, WhatsApp, email, or push notifications; guests see updates when they open the guest page.
