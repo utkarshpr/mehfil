@@ -74,8 +74,14 @@ create table if not exists public.schedule_items (
   title       text not null default 'Untitled',
   venue       text not null default '',
   dress_code  text not null default '',
-  description text not null default ''
+  description text not null default '',
+  map_url     text not null default '',
+  audience    text not null default 'all',      -- all | selected (who is invited to this function)
+  guest_ids   jsonb not null default '[]'::jsonb  -- invited guest ids when audience = selected
 );
+alter table public.schedule_items add column if not exists map_url text not null default '';
+alter table public.schedule_items add column if not exists audience text not null default 'all';
+alter table public.schedule_items add column if not exists guest_ids jsonb not null default '[]'::jsonb;
 
 create table if not exists public.updates (
   id         text primary key,

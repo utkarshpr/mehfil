@@ -217,3 +217,14 @@ h1{font-weight:600;letter-spacing:-.3px;font-size:38px;line-height:1.05}h2{font-
 .update-photo{width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin:8px 0 2px;display:block;border:1px solid #e9d6a4}
 .photo-preview{width:100%;max-height:180px;object-fit:cover;border-radius:12px;margin:6px 0;display:block;border:1px solid var(--line)}
 .photo-actions{display:flex;gap:8px;align-items:center}.photo-actions .file-button{cursor:pointer}
+
+.audience-list{margin-top:8px;max-height:230px;overflow:auto;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:#fffdf8}
+[data-theme=dark] .audience-list{background:#0f1a14}
+.audience-tools{display:flex;gap:12px;align-items:center;margin-bottom:6px;position:sticky;top:0}
+.audience-groups{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:4px 0 8px}
+.chip{border:1px solid #d9c9a3;background:transparent;color:var(--gold3);border-radius:999px;padding:4px 10px;font-size:11px}
+.audience-list .checkbox-label{margin:6px 0;font-size:12.5px}
+.fn-meta{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:6px}
+.lookup{background:linear-gradient(135deg,#fbf3dd,#f6ead0);border:1px solid #e9d6a4;border-radius:14px;padding:12px;margin:6px 0 14px}
+[data-theme=dark] .lookup{background:linear-gradient(135deg,#2a2513,#221f12);border-color:#4a4121}
+.lookup label{font-weight:600;font-size:12.5px;display:block;margin-bottom:6px}.lookup-row{display:flex;gap:8px}.lookup-row .btn{white-space:nowrap}
