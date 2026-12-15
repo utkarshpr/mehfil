@@ -41,6 +41,8 @@ function App() {
   const [guestEvent, setGuestEvent] = useState(null);
   const [shareOrigin, setShareOrigin] = useState(window.location.origin);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [authError, setAuthError] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
   useEffect(() => {
     const onKey = (e) => { if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); setPaletteOpen((o) => !o); } };
     window.addEventListener('keydown', onKey); return () => window.removeEventListener('keydown', onKey);
@@ -108,10 +110,12 @@ function App() {
   const handleAuth = async (event) => {
     event.preventDefault();
     const values = formObject(event.currentTarget);
+    setAuthError(''); setAuthBusy(true);
     try {
       const result = await send(mode === 'setup' ? '/api/setup' : '/api/login', values);
       await enterAdmin(result.admin);
-    } catch (error) { notify(error.message); }
+    } catch (error) { setAuthError(error.message || 'Something went wrong. Please try again.'); }
+    finally { setAuthBusy(false); }
   };
   const signOut = async () => {
     await send('/api/logout', {});
@@ -139,7 +143,7 @@ function App() {
 
   if (mode === 'loading') return <div className="screen app-enter"><div className="eyebrow">Mehfil</div><h1>Opening your celebration space…</h1></div>;
   if (mode === 'offline') return <><Header /><div className="screen app-enter"><div className="eyebrow">Your celebration space</div><h1>Could not connect</h1><p className="muted">Start the app with <code>npm run dev</code> and refresh this page.</p></div></>;
-  if (mode === 'setup' || mode === 'login') return <><Header /><AuthScreen setup={mode === 'setup'} onSubmit={handleAuth} /></>;
+  if (mode === 'setup' || mode === 'login') return <><Header /><AuthScreen setup={mode === 'setup'} onSubmit={handleAuth} error={authError} busy={authBusy} /><Toast message={toast} /></>;
   if (mode === 'guest' && guestEvent) return <><Header /><GuestPage event={guestEvent} onRsvp={(attending) => setModal({ kind: 'rsvp', attending })} />{modal && <Modal kind={modal.kind} attending={modal.attending} event={guestEvent} onClose={() => setModal(null)} onError={notify} onSubmit={async (values) => { await send(`/api/public/${guestEvent.shareToken}/rsvp`, { ...values, attending: modal.attending, guestCount: Number(values.guestCount || 1) }); setGuestEvent(await request(`/api/public/${guestEvent.shareToken}`)); setModal(null); notify(modal.attending ? 'RSVP received — see you there!' : 'Your reply has been sent'); }} />}<Toast message={toast} /></>;
 
   return <>
@@ -227,9 +231,9 @@ function Header({ admin, onSignOut, onHome, onEvents, onSearch, active }) {
   </header>{!online && <div className="offline-bar" role="status">You’re offline — changes will work again when you reconnect.</div>}</>;
 }
 
-function AuthScreen({ setup, onSubmit }) {
+function AuthScreen({ setup, onSubmit, error, busy }) {
   return <section className="screen app-enter"><div className="eyebrow">Your celebration space</div><h1>{setup ? 'Set up your Mehfil workspace' : 'Welcome back'}</h1><p className="muted small">{setup ? 'Create your private admin account. Your data stays on this server.' : 'Sign in to manage events and guests.'}</p>
-    <form onSubmit={onSubmit}>{setup && <Field label="Your name" name="name" placeholder="Name" required />}{<Field label="Email address" name="email" type="email" placeholder="you@example.com" required />}<Field label="Password" name="password" type="password" placeholder={setup ? 'At least 10 characters' : 'Your password'} required minLength={setup ? 10 : undefined} /><button className="btn primary" style={{ width: '100%', marginTop: 8 }}>{setup ? 'Create workspace' : 'Sign in'}</button></form>
+    <form onSubmit={onSubmit}>{setup && <Field label="Your name" name="name" placeholder="Name" required />}{<Field label="Email address" name="email" type="email" placeholder="you@example.com" required />}<Field label="Password" name="password" type="password" placeholder={setup ? 'At least 10 characters' : 'Your password'} required minLength={setup ? 10 : undefined} />{error && <div className="form-error" role="alert">{error}</div>}<button className="btn primary" style={{ width: '100%', marginTop: 8 }} disabled={busy}>{busy ? 'Please wait…' : setup ? 'Create workspace' : 'Sign in'}</button></form>
   </section>;
 }
 
