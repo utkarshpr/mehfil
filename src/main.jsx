@@ -297,10 +297,31 @@ function EventDetail(props) {
         <Field label="Event name" name="name" defaultValue={event.name} required /><div className="field"><label>Event type</label><select className="select" name="type" defaultValue={event.type}>{['Wedding', 'Birthday', 'Engagement', 'Anniversary', 'Family gathering', 'Corporate event', 'Other celebration'].map((type) => <option key={type}>{type}</option>)}</select></div>
         <Field label="Hosts or names" name="hostNames" defaultValue={event.hostNames} /><Field label="Date" name="date" type="date" defaultValue={event.date} /><Field label="Location / venue" name="location" defaultValue={event.location} /><TextField label="Welcome message" name="welcome" defaultValue={event.welcome} rows={3} /><Field label="Dress code" name="dressCode" defaultValue={event.dressCode} /><Field label="Coordinator name" name="contactName" defaultValue={event.contactName} /><Field label="Coordinator phone" name="contactPhone" type="tel" defaultValue={event.contactPhone} /><Field label="Map link" name="mapUrl" type="url" defaultValue={event.mapUrl} placeholder="https://…" /><Field label="Cover photo URL" name="cover" type="url" defaultValue={event.cover} placeholder="https://…" />
         <div className="field"><label>Accent color</label><input name="accent" type="color" defaultValue={event.accent || '#31584a'} className="input color-input" /></div><label className="checkbox-label"><input name="allowSelfRsvp" type="checkbox" defaultChecked={event.settings?.allowSelfRsvp} /> Allow new guests to RSVP from the public page</label><button className="btn primary">Save event details</button>
-      </form><hr className="rule" /><button className="btn danger" onClick={onDeleteEvent}>Delete this event</button><hr className="rule" /><h3>Admin account</h3><form onSubmit={changePassword}><Field label="Current password" name="currentPassword" type="password" required /><Field label="New password" name="newPassword" type="password" minLength={10} placeholder="At least 10 characters" required /><button className="btn outline">Change password</button>{passwordError && <p className="form-error">{passwordError}</p>}</form></div>}
+      </form><hr className="rule" /><TeamPanel event={event} onNotify={onNotify} />{event.myRole !== 'editor' && <><hr className="rule" /><button className="btn danger" onClick={onDeleteEvent}>Delete this event</button></>}<hr className="rule" /><h3>Your account</h3><form onSubmit={changePassword}><Field label="Current password" name="currentPassword" type="password" required /><Field label="New password" name="newPassword" type="password" minLength={10} placeholder="At least 10 characters" required /><button className="btn outline">Change password</button>{passwordError && <p className="form-error">{passwordError}</p>}</form></div>}
     </div></section>;
 }
 
+function TeamPanel({ event, onNotify }) {
+  const [members, setMembers] = useState(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const isOwner = event.myRole !== 'editor';
+  useEffect(() => { let live = true; request(`/api/events/${event.id}/members`).then((data) => live && setMembers(data.members)).catch((e) => live && setError(e.message)); return () => { live = false; }; }, [event.id]);
+  const invite = async (formEvent) => {
+    formEvent.preventDefault(); setError(''); setBusy(true); const form = formEvent.currentTarget;
+    try { const data = await send(`/api/events/${event.id}/members`, formObject(form)); setMembers(data.members); form.reset(); onNotify('Added — share their email and temporary password with them'); }
+    catch (e) { setError(e.message); } finally { setBusy(false); }
+  };
+  const remove = async (member) => {
+    if (!window.confirm(`Remove ${member.name || member.email} from this event?`)) return;
+    try { const data = await erase(`/api/events/${event.id}/members/${member.userId}`); setMembers(data.members); onNotify('Removed from the team'); } catch (e) { setError(e.message); }
+  };
+  return <div className="team-panel"><h3>Team</h3><p className="muted small">Invite your partner or planner. They sign in with their own email and can edit guests, schedule, tasks and budget.</p>
+    {members === null && !error && <p className="muted small">Loading…</p>}
+    {(members || []).map((m) => <div className="guestrow" key={m.userId}><div className="guestperson"><div className="guestavatar">{initials(m.name || m.email)}</div><div><b>{m.name || m.email}</b><small>{m.email}</small></div></div><span className="pill Confirmed">{m.role === 'owner' ? 'Owner' : 'Can edit'}</span>{isOwner && m.role !== 'owner' && <button className="iconbtn" aria-label={`Remove ${m.email}`} onClick={() => remove(m)}>✕</button>}</div>)}
+    {isOwner ? <form onSubmit={invite} className="team-invite"><Field label="Their name" name="name" placeholder="e.g. Karan" /><Field label="Their email" name="email" type="email" placeholder="partner@example.com" required /><Field label="Temporary password (10+ characters)" name="password" type="password" minLength={10} placeholder="Share this with them privately" /><p className="muted tiny">If they already have a Mehfil login, leave the password empty — they just get access.</p><button className="btn primary" disabled={busy}>{busy ? 'Adding…' : '＋ Invite to this event'}</button></form> : <p className="muted small">Only the event owner can invite people.</p>}
+    {error && <div className="form-error">{error}</div>}</div>;
+}
 function Overview({ event, onAddGuest, setSection }) {
   const guests = event.guests || []; const confirmed = guests.filter((guest) => guest.status === 'Confirmed').length;
   const schedule = [...(event.schedule || [])].sort(sortSchedule); const lastUpdate = event.updates?.at(-1);

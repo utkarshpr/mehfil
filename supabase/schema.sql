@@ -126,6 +126,25 @@ create table if not exists public.expenses (
   note      text not null default ''
 );
 
+-- Team: people who can sign in and work on an event. role: owner (creator) | editor (invited).
+create table if not exists public.event_members (
+  event_id   text not null references public.events(id) on delete cascade,
+  user_id    uuid not null references auth.users(id) on delete cascade,
+  email      text not null default '',
+  name       text not null default '',
+  role       text not null default 'editor',
+  created_at timestamptz not null default now(),
+  primary key (event_id, user_id)
+);
+create index if not exists event_members_user_idx on public.event_members(user_id);
+
+-- Existing events (created before teams existed) belong to the workspace owner.
+insert into public.event_members (event_id, user_id, email, name, role)
+select e.id, u.id, coalesce(u.email, ''), coalesce(u.raw_user_meta_data->>'name', ''), 'owner'
+from public.events e cross join auth.users u
+where u.raw_app_meta_data->>'role' = 'owner'
+on conflict do nothing;
+
 create index if not exists guests_event_idx         on public.guests(event_id);
 create index if not exists schedule_items_event_idx on public.schedule_items(event_id);
 create index if not exists updates_event_idx        on public.updates(event_id);
@@ -142,3 +161,4 @@ alter table public.updates        enable row level security;
 alter table public.tasks          enable row level security;
 alter table public.vendors        enable row level security;
 alter table public.expenses       enable row level security;
+alter table public.event_members  enable row level security;

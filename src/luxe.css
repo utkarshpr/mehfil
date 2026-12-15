@@ -204,3 +204,5 @@ h1{font-weight:600;letter-spacing:-.3px;font-size:38px;line-height:1.05}h2{font-
 [data-theme=dark] ::selection{background:#c9a45c66}
 [data-theme=dark] .file-button{color:var(--ink)}
 @media(prefers-reduced-motion:no-preference){body,#root,.panel,.stat,.detailstat,.input,.select,.textarea,.modal,.eventcard{transition:background-color .35s ease,border-color .35s ease,color .35s ease}}
+
+.team-panel{margin:6px 0}.team-panel .guestrow{align-items:center}.team-invite{margin-top:12px}.team-invite .btn{width:100%;margin-top:6px}
