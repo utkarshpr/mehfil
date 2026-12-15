@@ -41,6 +41,7 @@ function App() {
   const [guestEvent, setGuestEvent] = useState(null);
   const [shareOrigin, setShareOrigin] = useState(window.location.origin);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
   const [authError, setAuthError] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
   useEffect(() => {
@@ -148,6 +149,7 @@ function App() {
 
   return <>
     <Header admin={admin} onSignOut={signOut} onHome={goHome} onEvents={goHome} onSearch={() => setPaletteOpen(true)} active={activeId ? 'events' : 'home'} />
+    {deleteOpen && <DeleteWorkspaceModal onClose={() => setDeleteOpen(false)} onDone={() => { setDeleteOpen(false); setAdmin(null); setEvents([]); setActiveId(null); setAuthError(''); setMode('setup'); notify('Workspace deleted'); }} />}
     <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} events={events} activeEvent={activeEvent} onGo={(eventId, nextSection) => { setActiveId(eventId); setSection(nextSection || 'Overview'); }} />
     {activeEvent ? <EventDetail
       key={activeEvent.id}
@@ -171,7 +173,7 @@ function App() {
       onNotify={notify}
       onRefresh={reloadActive}
       onDeleteEvent={async () => { if (!window.confirm(`Permanently delete “${activeEvent.name}” and all its event data?`)) return; await erase(`/api/events/${activeEvent.id}`); await refreshEvents(); goHome(); }}
-    /> : <Home events={events} onCreate={() => setModal({ kind: 'event' })} onDemo={() => loadDemo().catch((error) => notify(error.message))} onOpen={openEvent} />}
+    /> : <Home admin={admin} onDeleteWorkspace={() => setDeleteOpen(true)} events={events} onCreate={() => setModal({ kind: 'event' })} onDemo={() => loadDemo().catch((error) => notify(error.message))} onOpen={openEvent} />}
     {modal && <Modal
       kind={modal.kind}
       item={modal.item}
@@ -237,7 +239,7 @@ function AuthScreen({ setup, onSubmit, error, busy }) {
   </section>;
 }
 
-function Home({ events, onCreate, onDemo, onOpen }) {
+function Home({ admin, onDeleteWorkspace, events, onCreate, onDemo, onOpen }) {
   const guestTotal = events.reduce((sum, event) => sum + (event.guests?.length || 0), 0);
   const confirmed = events.reduce((sum, event) => sum + (event.guests || []).filter((guest) => guest.status === 'Confirmed').length, 0);
   return <section className="wrap app-enter"><div className="head"><div><div className="eyebrow">Your celebration space</div><h1>Every moment, beautifully managed.</h1><p>A little less to worry about. A lot more to celebrate.</p></div><div className="home-actions"><button className="btn outline" onClick={onDemo}>✦ &nbsp;Wedding demo</button><button className="btn primary" onClick={onCreate}>＋ &nbsp;Create an event</button></div></div>
@@ -245,6 +247,7 @@ function Home({ events, onCreate, onDemo, onOpen }) {
     <div className="sectionhead"><h2>Your celebrations</h2><span className="muted small">{events.length} events</span></div>
     {events.length ? <div className="eventgrid">{events.map((event, index) => <EventCard key={event.id} event={event} index={index} onClick={() => onOpen(event.id)} />)}</div> : <div className="panel empty-state"><h2>Your first celebration starts here</h2><p className="muted">Create an event, add your guests, and make a little magic.</p><button className="btn primary" onClick={onCreate}>Create your first event</button></div>}
     <div className="sectionhead"><h2>Getting started</h2></div><div className="activitybox"><Activity title="Make your event yours" description="Add the schedule, venue details, and a personal welcome message." /><Activity title="Bring your people together" description="Add guests, track replies, and share their private event guide." gold /></div>
+  {admin?.role === 'owner' && <div className="danger-zone"><div><h3>Delete workspace</h3><p className="muted small">Permanently removes every event, guest, schedule, task, vendor, expense and all team logins — including yours. This cannot be undone.</p></div><button className="btn danger" onClick={onDeleteWorkspace}>Delete workspace…</button></div>}
   </section>;
 }
 function Stat({ label, value, note, icon, compact }) { return <div className="stat"><div className="statlabel"><span>{label}</span><span>{icon}</span></div><div className={`statnum ${compact ? 'compact-value' : ''}`}>{typeof value === 'number' ? <CountUp value={value} /> : value}</div><div className="statnote">{note}</div></div>; }
@@ -299,12 +302,44 @@ function EventDetail(props) {
       {section === 'Guest page' && <GuestPageAdmin event={event} shareOrigin={shareOrigin} onShare={onShare} />}
       {section === 'Event settings' && <div className="panel"><div className="panelhead"><div><h3>Customize your celebration</h3><span className="muted small">Make the guest experience feel like yours</span></div></div><form onSubmit={saveSettings}>
         <Field label="Event name" name="name" defaultValue={event.name} required /><div className="field"><label>Event type</label><select className="select" name="type" defaultValue={event.type}>{['Wedding', 'Birthday', 'Engagement', 'Anniversary', 'Family gathering', 'Corporate event', 'Other celebration'].map((type) => <option key={type}>{type}</option>)}</select></div>
-        <Field label="Hosts or names" name="hostNames" defaultValue={event.hostNames} /><Field label="Date" name="date" type="date" defaultValue={event.date} /><Field label="Location / venue" name="location" defaultValue={event.location} /><TextField label="Welcome message" name="welcome" defaultValue={event.welcome} rows={3} /><Field label="Dress code" name="dressCode" defaultValue={event.dressCode} /><Field label="Coordinator name" name="contactName" defaultValue={event.contactName} /><Field label="Coordinator phone" name="contactPhone" type="tel" defaultValue={event.contactPhone} /><Field label="Map link" name="mapUrl" type="url" defaultValue={event.mapUrl} placeholder="https://…" /><Field label="Cover photo URL" name="cover" type="url" defaultValue={event.cover} placeholder="https://…" />
+        <Field label="Hosts or names" name="hostNames" defaultValue={event.hostNames} /><Field label="Date" name="date" type="date" defaultValue={event.date} /><Field label="Location / venue" name="location" defaultValue={event.location} /><TextField label="Welcome message" name="welcome" defaultValue={event.welcome} rows={3} /><Field label="Dress code" name="dressCode" defaultValue={event.dressCode} /><Field label="Coordinator name" name="contactName" defaultValue={event.contactName} /><Field label="Coordinator phone" name="contactPhone" type="tel" defaultValue={event.contactPhone} /><Field label="Map link" name="mapUrl" type="url" defaultValue={event.mapUrl} placeholder="https://…" /><PhotoField label="Cover photo" name="cover" eventId={event.id} defaultValue={event.cover} onError={onNotify} />
         <div className="field"><label>Accent color</label><input name="accent" type="color" defaultValue={event.accent || '#31584a'} className="input color-input" /></div><label className="checkbox-label"><input name="allowSelfRsvp" type="checkbox" defaultChecked={event.settings?.allowSelfRsvp} /> Allow new guests to RSVP from the public page</label><button className="btn primary">Save event details</button>
       </form><hr className="rule" /><TeamPanel event={event} onNotify={onNotify} />{event.myRole !== 'editor' && <><hr className="rule" /><button className="btn danger" onClick={onDeleteEvent}>Delete this event</button></>}<hr className="rule" /><h3>Your account</h3><form onSubmit={changePassword}><Field label="Current password" name="currentPassword" type="password" required /><Field label="New password" name="newPassword" type="password" minLength={10} placeholder="At least 10 characters" required /><button className="btn outline">Change password</button>{passwordError && <p className="form-error">{passwordError}</p>}</form></div>}
     </div></section>;
 }
 
+function DeleteWorkspaceModal({ onClose, onDone }) {
+  const [error, setError] = useState(''); const [busy, setBusy] = useState(false); const [typed, setTyped] = useState('');
+  const submit = async (formEvent) => {
+    formEvent.preventDefault(); setError(''); setBusy(true);
+    try { await send('/api/workspace/delete', formObject(formEvent.currentTarget)); onDone(); }
+    catch (e) { setError(e.message); setBusy(false); }
+  };
+  return <div className="modalbg open" onMouseDown={(e) => e.target === e.currentTarget && onClose()}><div className="modal app-enter" role="dialog" aria-modal="true" aria-labelledby="del-title">
+    <div className="eyebrow">Danger zone</div><h2 id="del-title">Delete this workspace?</h2>
+    <p>This permanently deletes <b>all events and everything inside them</b> (guests, RSVPs, travel plans, schedule, updates, tasks, vendors, budget) and <b>every login</b>, including yours and your invited partners. Guest links stop working. There is no undo.</p>
+    <form onSubmit={submit}><Field label="Your password" name="password" type="password" required /><div className="field"><label htmlFor="confirm">Type DELETE to confirm</label><input className="input" id="confirm" name="confirm" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="DELETE" /></div>
+      {error && <div className="form-error" role="alert">{error}</div>}
+      <div className="modalactions"><button type="button" className="btn outline" onClick={onClose}>Cancel</button><button className="btn danger" disabled={busy || typed.trim() !== 'DELETE'}>{busy ? 'Deleting…' : 'Delete everything'}</button></div></form></div></div>;
+}
+// Shrinks a photo in the browser (max 1400px, JPEG) so uploads are fast and small.
+const shrinkImage = (file, max = 1400, quality = 0.82) => new Promise((resolve, reject) => {
+  const img = new Image(); const url = URL.createObjectURL(file);
+  img.onload = () => { const scale = Math.min(1, max / Math.max(img.width, img.height)); const canvas = document.createElement('canvas'); canvas.width = Math.round(img.width * scale); canvas.height = Math.round(img.height * scale); canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height); URL.revokeObjectURL(url); resolve(canvas.toDataURL('image/jpeg', quality)); };
+  img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Could not read that photo. Try a JPG or PNG.')); }; img.src = url;
+});
+function PhotoField({ label, name, eventId, defaultValue = '', onError }) {
+  const [url, setUrl] = useState(defaultValue || ''); const [busy, setBusy] = useState(false);
+  const choose = async (changeEvent) => {
+    const file = changeEvent.target.files?.[0]; changeEvent.target.value = ''; if (!file) return;
+    setBusy(true);
+    try { const dataUrl = await shrinkImage(file); const result = await send(`/api/events/${eventId}/photo`, { dataUrl }); setUrl(result.url); }
+    catch (error) { onError?.(error.message); } finally { setBusy(false); }
+  };
+  return <div className="field photo-field"><label>{label}</label><input type="hidden" name={name} value={url} />
+    {safeUrl(url) && <img className="photo-preview" src={safeUrl(url)} alt="" />}
+    <div className="photo-actions"><label className={`btn outline file-button ${busy ? 'busy' : ''}`}>{busy ? 'Uploading…' : url ? 'Change photo' : '＋ Add a photo'}<input type="file" accept="image/*" onChange={choose} disabled={busy || !eventId} /></label>{url && !busy && <button type="button" className="btn light" onClick={() => setUrl('')}>Remove</button>}</div></div>;
+}
 function TeamPanel({ event, onNotify }) {
   const [members, setMembers] = useState(null);
   const [error, setError] = useState('');
@@ -339,7 +374,7 @@ function DetailStat({ label, value }) { return <div className="detailstat"><smal
 function GuestLine({ guest }) { return <div className="guestrow"><div className="guestperson"><div className="guestavatar">{initials(guest.name)}</div><div><b>{guest.name}</b><small>{guest.group || 'Guest'}</small></div></div><StatusPill status={guest.status} /></div>; }
 function StatusPill({ status }) { return <span className={`pill ${status}`}>{status}</span>; }
 function ScheduleLine({ item }) { return <div className="scheduleitem"><div className="stime">{item.time || formatDate(item.date)}</div><div><div className="sname">{item.title}</div><div className="sinfo">{item.date ? `${formatDate(item.date)} · ` : ''}{item.venue || ''}{item.dressCode ? ` · ${item.dressCode}` : ''}</div></div></div>; }
-function Announcement({ item }) { return <div className="notice"><b>{item.title}</b><p>{item.message}</p><span className="muted tiny">{item.createdAt ? new Date(item.createdAt).toLocaleString() : ''}</span></div>; }
+function Announcement({ item }) { return <div className="notice"><b>{item.title}</b>{safeUrl(item.imageUrl) && <img className="update-photo" src={safeUrl(item.imageUrl)} alt="" loading="lazy" />}<p>{item.message}</p><span className="muted tiny">{item.createdAt ? new Date(item.createdAt).toLocaleString() : ''}</span></div>; }
 
 function GuestList({ event, guests, query, setQuery, status, setStatus, onAdd, onEdit, onCheckIn, onStatus, onDelete, onRefresh, onNotify }) {
   const [importing, setImporting] = useState(false);
@@ -493,7 +528,7 @@ function GuestPage({ event, onRsvp }) {
     <div className="travel-cta"><div><b>Getting here and heading home?</b><span>{travelState || 'Share arrival and return dates so your hosts can help plan.'}</span></div><button className="btn outline" onClick={() => { setTravelError(''); setTravelOpen(true); }}>Share travel plan →</button></div>
     <div className="guestgrid"><section className="guestpanel" id="guestSchedule"><div className="eyebrow">The days ahead</div><h2>Celebrate with us</h2><div className="tabs"><button className={`daytab ${selectedDay === 'all' ? 'active' : ''}`} onClick={() => setSelectedDay('all')}>All celebrations</button>{dates.map((date) => <button className={`daytab ${selectedDay === date ? 'active' : ''}`} key={date} onClick={() => setSelectedDay(date)}>{formatDate(date)}</button>)}</div>
         {schedule.map((item, index) => <div className="guesttimeline" key={item.id} style={{ '--i': index }}><div className="guesttime">{item.time || ''}</div><div className="timelinepin" /><div><div className="guestactivity">{item.title}</div><div className="guestinfo">{item.venue || ''}{item.venue && item.dressCode ? ' · ' : ''}{item.dressCode || ''}{item.description && <><br />{item.description}</>}</div>{item.date && <button className="linkbtn addcal" onClick={() => calendarFile(event, item)}>＋ Add to calendar</button>}</div></div>)}{!schedule.length && <p className="muted small">The itinerary will be shared soon.</p>}
-      </section><section className="guestpanel"><div className="eyebrow">A little note</div><h2>For our lovely guests</h2>{latest && <div className="guestannounce"><div className="announcetop"><span>✦ LIVE UPDATE</span><span>{new Date(latest.createdAt).toLocaleString()}</span></div><p><b>{latest.title}</b><br />{latest.message}</p></div>}
+      </section><section className="guestpanel"><div className="eyebrow">A little note</div><h2>For our lovely guests</h2>{latest && <div className="guestannounce"><div className="announcetop"><span>✦ LIVE UPDATE</span><span>{new Date(latest.createdAt).toLocaleString()}</span></div>{safeUrl(latest.imageUrl) && <img className="update-photo" src={safeUrl(latest.imageUrl)} alt="" loading="lazy" />}<p><b>{latest.title}</b><br />{latest.message}</p></div>}
         <div className="infoitem"><div className="infoicon">⌖</div><div><b>{event.location || 'Venue details to follow'}</b><span>{mapLink && <><br /><a className="linkbtn" href={mapLink} target="_blank" rel="noreferrer">Get directions →</a></>}</span></div></div>
         {event.dressCode && <InfoItem icon="♧" title="Dress code" value={event.dressCode} />}{(event.contactName || event.contactPhone) && <InfoItem icon="♡" title="Need a hand?" value={<>{event.contactName}{event.contactPhone && <><br /><a href={`tel:${event.contactPhone}`}>{event.contactPhone}</a></>}</>} />}
         <InfoItem icon="✉" title="With love" value={event.welcome || 'We are so happy to celebrate with you.'} />
@@ -515,7 +550,7 @@ function Modal({ kind, item, attending, event, onClose, onSubmit, onError }) {
       {kind === 'event' && <><Field label="Event name" name="name" placeholder="e.g. Aanya & Karan’s wedding" required /><div className="field"><label>Event type</label><select name="type" className="select" defaultValue="Wedding">{['Wedding', 'Birthday', 'Engagement', 'Anniversary', 'Family gathering', 'Corporate event', 'Other celebration'].map((type) => <option key={type}>{type}</option>)}</select></div><Field label="Date" name="date" type="date" /><Field label="Location" name="location" placeholder="City or venue" /></>}
       {kind === 'guest' && <><Field label="Guest name" name="name" defaultValue={item?.name} placeholder="Full name" required /><Field label="Family or group" name="group" defaultValue={item?.group} placeholder="e.g. Bride’s family" /><Field label="Email or phone" name="contact" defaultValue={item?.contact} placeholder="Optional contact details" /><Field label="Additional guests" name="plusOnes" type="number" defaultValue={item?.plusOnes || 0} min="0" /><Field label="Dietary requirements" name="dietary" defaultValue={item?.dietary} placeholder="Optional" /><div className="field"><label>RSVP status</label><select name="status" className="select" defaultValue={item?.status || 'Pending'}><option>Pending</option><option>Confirmed</option><option>Declined</option></select></div><Field label="Private note" name="note" defaultValue={item?.note} placeholder="Admin only" /><hr className="rule" /><h3>Travel plan · admin only</h3><Field label="Arrival date" name="arrivalDate" type="date" defaultValue={item?.travel?.arrivalDate} /><Field label="Arrival time" name="arrivalTime" type="time" defaultValue={item?.travel?.arrivalTime} /><ModeField label="Arrival mode" name="arrivalMode" defaultValue={item?.travel?.arrivalMode} /><Field label="Airport or station" name="arrivalPlace" defaultValue={item?.travel?.arrivalPlace} /><Field label="Flight or train number" name="serviceNumber" defaultValue={item?.travel?.serviceNumber} /><Field label="Return date" name="returnDate" type="date" defaultValue={item?.travel?.returnDate} /><Field label="Return time" name="returnTime" type="time" defaultValue={item?.travel?.returnTime} /><ModeField label="Return mode" name="returnMode" defaultValue={item?.travel?.returnMode} /><Field label="Return airport or station" name="returnPlace" defaultValue={item?.travel?.returnPlace} /></>}
       {kind === 'schedule' && <><Field label="Function or activity" name="title" defaultValue={item?.title} placeholder="e.g. Mehndi in the garden" required /><Field label="Date" name="date" type="date" defaultValue={item?.date || event?.date} /><Field label="Time" name="time" defaultValue={item?.time} placeholder="e.g. 4:30 PM" /><Field label="Venue" name="venue" defaultValue={item?.venue} placeholder="Location within venue" /><Field label="Dress code" name="dressCode" defaultValue={item?.dressCode} placeholder="Optional" /><Field label="Notes" name="description" defaultValue={item?.description} placeholder="Optional details" /></>}
-      {kind === 'update' && <><Field label="Headline" name="title" placeholder="e.g. Venue update" required /><TextField label="Message for guests" name="message" rows={4} placeholder="Write your update…" required /></>}
+      {kind === 'update' && <><Field label="Headline" name="title" placeholder="e.g. Venue update" required /><PhotoField label="Photo (optional)" name="imageUrl" eventId={event?.id} onError={onError} /><TextField label="Message for guests" name="message" rows={4} placeholder="Write your update…" required /></>}
       {kind === 'task' && <><Field label="Task" name="title" defaultValue={item?.title} placeholder="e.g. Confirm the florist" required /><Field label="Category" name="category" defaultValue={item?.category} placeholder="e.g. Decor" /><Field label="Owner" name="owner" defaultValue={item?.owner} placeholder="Who is handling this?" /><Field label="Due date" name="dueDate" type="date" defaultValue={item?.dueDate} /><div className="field"><label>Priority</label><select className="select" name="priority" defaultValue={item?.priority || 'Normal'}><option>Low</option><option>Normal</option><option>High</option></select></div><div className="field"><label>Status</label><select className="select" name="status" defaultValue={item?.status || 'To do'}><option>To do</option><option>In progress</option><option>Done</option></select></div><Field label="Notes" name="note" defaultValue={item?.note} placeholder="Optional" /></>}
       {kind === 'vendor' && <><Field label="Vendor or business name" name="name" defaultValue={item?.name} placeholder="e.g. Marigold Events" required /><Field label="Category" name="category" defaultValue={item?.category} placeholder="Venue, catering, decor…" /><Field label="Contact details" name="contact" defaultValue={item?.contact} placeholder="Phone or email" /><div className="field"><label>Status</label><select className="select" name="status" defaultValue={item?.status || 'Considering'}><option>Considering</option><option>Contacted</option><option>Booked</option><option>Paid</option><option>Cancelled</option></select></div><Field label="Quote (₹)" name="quoted" type="number" min="0" defaultValue={item?.quoted || 0} /><Field label="Paid to vendor (₹)" name="paid" type="number" min="0" defaultValue={item?.paid || 0} /><Field label="Notes" name="note" defaultValue={item?.note} placeholder="Contract details, follow-up…" /></>}
       {kind === 'expense' && <><Field label="Expense name" name="title" defaultValue={item?.title} placeholder="e.g. Floral advance" required /><Field label="Category" name="category" defaultValue={item?.category} placeholder="Venue, food, decor…" /><Field label="Amount (₹)" name="amount" type="number" min="0" defaultValue={item?.amount || 0} required /><div className="field"><label>Vendor</label><select className="select" name="vendorId" defaultValue={item?.vendorId || ''}><option value="">No linked vendor</option>{(event?.vendors || []).map((vendor) => <option value={vendor.id} key={vendor.id}>{vendor.name}</option>)}</select></div><div className="field"><label>Payment status</label><select className="select" name="status" defaultValue={item?.status || 'Planned'}><option>Planned</option><option>Due</option><option>Paid</option></select></div><Field label="Due date" name="dueDate" type="date" defaultValue={item?.dueDate} /><Field label="Notes" name="note" defaultValue={item?.note} placeholder="Invoice or payment details" /></>}

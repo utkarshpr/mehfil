@@ -83,8 +83,10 @@ create table if not exists public.updates (
   seq        bigint generated always as identity,
   title      text not null default 'Untitled',
   message    text not null default '',
+  image_url  text not null default '',
   created_at timestamptz not null default now()
 );
+alter table public.updates add column if not exists image_url text not null default '';  -- photo on a live update
 
 create table if not exists public.tasks (
   id       text primary key,
@@ -145,12 +147,24 @@ from public.events e cross join auth.users u
 where u.raw_app_meta_data->>'role' = 'owner'
 on conflict do nothing;
 
-create index if not exists guests_event_idx         on public.guests(event_id);
-create index if not exists schedule_items_event_idx on public.schedule_items(event_id);
-create index if not exists updates_event_idx        on public.updates(event_id);
-create index if not exists tasks_event_idx          on public.tasks(event_id);
-create index if not exists vendors_event_idx        on public.vendors(event_id);
-create index if not exists expenses_event_idx       on public.expenses(event_id);
+-- Indexes. Every query filters by event_id and orders by seq, so a composite (event_id, seq) index serves both
+-- in one lookup. (share_token and event_members' primary key are already indexed by their constraints.)
+drop index if exists public.guests_event_idx;
+drop index if exists public.schedule_items_event_idx;
+drop index if exists public.updates_event_idx;
+drop index if exists public.tasks_event_idx;
+drop index if exists public.vendors_event_idx;
+drop index if exists public.expenses_event_idx;
+create index if not exists guests_event_seq_idx         on public.guests(event_id, seq);
+create index if not exists schedule_items_event_seq_idx on public.schedule_items(event_id, seq);
+create index if not exists updates_event_seq_idx        on public.updates(event_id, seq);
+create index if not exists tasks_event_seq_idx          on public.tasks(event_id, seq);
+create index if not exists vendors_event_seq_idx        on public.vendors(event_id, seq);
+create index if not exists expenses_event_seq_idx       on public.expenses(event_id, seq);
+create index if not exists guests_event_status_idx      on public.guests(event_id, status);  -- RSVP counts
+create index if not exists events_created_idx           on public.events(created_at desc);   -- newest-first lists
+create index if not exists events_demo_idx              on public.events(demo) where demo;
+create index if not exists event_members_event_idx      on public.event_members(event_id);   -- team list
 
 -- Only the Node server (service-role key) touches these tables.
 -- RLS on with no policies = the public anon key cannot read or write anything.
