@@ -271,3 +271,20 @@ h1{font-weight:600;letter-spacing:-.3px;font-size:38px;line-height:1.05}h2{font-
 
 .deadline-note{margin:10px 16px 0;padding:8px 12px;border-radius:12px;background:#f3e8cb;color:#6b5420;font-size:12px;text-align:center}.deadline-note.past{background:#f4dcd8;color:#8a3a30}
 [data-theme=dark] .deadline-note{background:#2a2513;color:#e6cf8f}
+
+/* ---- personal invitation, scanner, reminders, pickups, toast retry ---- */
+.toast.has-retry{display:flex;align-items:center;gap:12px}.toast-retry{border:1px solid #c9a45c;background:transparent;color:var(--gold2);border-radius:999px;padding:4px 12px;font-size:12px;cursor:pointer}
+.me-card{margin:4px 0 14px;padding:14px;border-radius:16px;background:linear-gradient(135deg,#f3e8cb,#eadbb3);border:1px solid #dcc78f;display:grid;gap:8px}
+.me-top{display:flex;justify-content:space-between;align-items:center;gap:10px}.me-top b{font-size:15px}.me-facts{display:flex;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--muted)}
+.me-pickup{display:grid;gap:2px;font-size:12px;padding:10px;border-radius:12px;background:#fff8;border:1px dashed #c9a24b}.me-pickup small{color:var(--muted)}
+.me-qr{display:grid;justify-items:center;gap:6px;padding:12px;border-radius:14px;background:#fff}.me-qr img{width:min(260px,70vw);height:auto}.me-qr small{color:#555;text-align:center}
+.lookup-hint{margin:6px 0 10px}
+[data-theme=dark] .me-card{background:linear-gradient(135deg,#2a2513,#221f12);border-color:#4a4121}[data-theme=dark] .me-pickup{background:#0004}
+.memories.live-day{border:1.5px solid #c9a24b;box-shadow:0 0 0 4px #c9a24b22}
+.panel-actions{display:flex;gap:8px;flex-wrap:wrap}.pickup-line{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:8px 0;font-size:12.5px;flex-wrap:wrap}
+.scanner .scan-view{position:relative;border-radius:16px;overflow:hidden;background:#0b1511;min-height:160px;display:grid;place-items:center;margin:10px 0}.scanner video{width:100%;max-height:46vh;object-fit:cover;display:block}
+.scan-wait{position:absolute;inset:0;display:grid;place-items:center;color:#fff}.scan-view .muted{padding:14px;color:#cfd6d1}
+.scan-result{display:grid;gap:2px;padding:12px;border-radius:14px;margin:8px 0;font-size:13px}.scan-result.ok{background:#e1f0e4;color:#1f5a33}.scan-result.already{background:#fbefcf;color:#7a5a10}.scan-result.bad{background:#f7dedb;color:#8a3a30}
+.scan-manual{display:flex;gap:8px}.scan-manual .input{flex:1}.remind-list{max-height:40vh;overflow:auto}
+
+.panelhead{flex-wrap:wrap;gap:10px}

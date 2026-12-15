@@ -13,6 +13,9 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.109.0",
+    "fflate": "^0.8.4",
+    "jsqr": "^1.4.0",
+    "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
     "web-push": "^4.0.0",

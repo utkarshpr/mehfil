@@ -64,6 +64,12 @@ Run `npm run build`, then `npm start`, and open `http://127.0.0.1:4173`.
 - **Guest photo wall:** guests share photos from the guest page (2 MB each, up to 150); hosts can remove any.
 - **RSVP deadline:** set a reply-by date in Event settings; guests see the days left.
 - **Loading states:** a progress bar and spinners show whenever the app is working.
+- **Personal invitation links:** every guest gets a private link (`/e/<event>?g=<code>`). Replies, photos and travel plans need it, so nobody can answer for someone else by typing their name. Copy or reset a link from the guest list (🔗 / ↻); WhatsApp messages use it automatically.
+- **Entry pass and check-in:** guests can show a QR entry pass; hosts scan it at the door (Guest list → Scan check-in) or type the code.
+- **Pickups:** hosts assign driver, vehicle and time per guest from Travel plans; guests see it on their page.
+- **Bulk reminders:** one tap sends a notification to every guest with a pending reply; those without notifications are listed for WhatsApp. Limited to once every 3 hours.
+- **Photo wall:** hosts can download all photos as a zip or turn sharing off; on the event day the wall moves to the top with a camera button.
+- **Rate limiting:** public actions and sign-in are limited per visitor (stored in `rate_limits`); failed actions show a message with Retry.
 - **Teams, photos, dark mode, installable PWA, delete workspace.**
 
 ## Sharing

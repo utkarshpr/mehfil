@@ -88,8 +88,8 @@ function NotifyBody({ push, onText, offText }) {
 }
 
 /** Guests: live updates from the hosts. */
-export function GuestNotify({ shareToken, guestName }) {
-  const push = usePush({ flagKey: `mehfil-push-${shareToken}`, subscribePath: `/api/public/${shareToken}/subscribe`, unsubscribePath: `/api/public/${shareToken}/unsubscribe`, extra: { name: guestName || '' } });
+export function GuestNotify({ shareToken, guestName, code }) {
+  const push = usePush({ flagKey: `mehfil-push-${shareToken}`, subscribePath: `/api/public/${shareToken}/subscribe`, unsubscribePath: `/api/public/${shareToken}/unsubscribe`, extra: { name: guestName || '', code: code || '' } });
   return <NotifyBody push={push} onText="Live updates are on" offText="Get live updates from the hosts" />;
 }
 /** Hosts and team: RSVPs, replies and blessings. */

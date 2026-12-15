@@ -226,6 +226,21 @@ create unique index if not exists push_subscriptions_endpoint_key on public.push
 create index if not exists push_subscriptions_event_idx on public.push_subscriptions(event_id) where audience = 'guest';
 create index if not exists push_subscriptions_user_idx  on public.push_subscriptions(user_id) where audience = 'team';
 
+-- Personal invitation links, QR check-in and pickups.
+alter table public.guests add column if not exists invite_code text;
+alter table public.guests add column if not exists pickup jsonb;
+update public.guests set invite_code = substr(replace(gen_random_uuid()::text, '-', ''), 1, 16) where invite_code is null;
+create unique index if not exists guests_invite_code_key on public.guests(invite_code) where invite_code is not null;
+alter table public.push_subscriptions add column if not exists guest_id text;
+
+-- Rate limiting for public actions (shared by every server instance).
+create table if not exists public.rate_limits (
+  key      text primary key,
+  hits     int not null default 0,
+  reset_at timestamptz not null
+);
+alter table public.rate_limits enable row level security;
+
 create index if not exists guests_event_seq_idx         on public.guests(event_id, seq);
 create index if not exists schedule_items_event_seq_idx on public.schedule_items(event_id, seq);
 create index if not exists updates_event_seq_idx        on public.updates(event_id, seq);
