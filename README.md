@@ -20,6 +20,14 @@ Events are stored in Supabase Postgres tables (events, guests, schedule_items, u
 
 The first owner account is created during setup. Use a password with at least 10 characters. Later visits show the sign-in screen.
 
+## Deploy on Vercel
+
+The API in `lib/app.mjs` is stateless, so it runs as a Vercel serverless function (`api/[...path].mjs`) and the Vite build is served as static files.
+
+1. Import the GitHub repo in Vercel (framework preset: Vite).
+2. Add environment variables: `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`. Optional: `PUBLIC_URL` for a custom domain.
+3. Deploy. Open the site and create the owner account on first visit.
+
 ## Build and run the production bundle
 
 Run `npm run build`, then `npm start`, and open `http://127.0.0.1:4173`.
