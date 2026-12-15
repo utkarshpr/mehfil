@@ -177,6 +177,15 @@ drop index if exists public.vendors_event_idx;
 drop index if exists public.expenses_event_idx;
 -- Web Push: browsers/phones that opted in to notifications.
 --   audience 'guest' = a guest of event_id (gets live updates); 'team' = a signed-in team member (gets RSVP alerts).
+-- An older push_subscriptions table with a different shape is set aside (renamed), not deleted.
+do $$
+begin
+  if exists (select 1 from information_schema.tables where table_schema = 'public' and table_name = 'push_subscriptions')
+     and not exists (select 1 from information_schema.columns where table_schema = 'public' and table_name = 'push_subscriptions' and column_name = 'audience') then
+    execute 'alter table public.push_subscriptions rename to push_subscriptions_old_' || to_char(now(), 'YYYYMMDDHH24MISS');
+  end if;
+end $$;
+
 create table if not exists public.push_subscriptions (
   id         text primary key,
   endpoint   text not null unique,
@@ -188,6 +197,19 @@ create table if not exists public.push_subscriptions (
   guest_name text not null default '',
   created_at timestamptz not null default now()
 );
+-- A table with this name may already exist with other columns; bring it up to date.
+alter table public.push_subscriptions add column if not exists endpoint   text;
+alter table public.push_subscriptions add column if not exists p256dh     text;
+alter table public.push_subscriptions add column if not exists auth       text;
+alter table public.push_subscriptions add column if not exists audience   text not null default 'guest';
+alter table public.push_subscriptions add column if not exists event_id   text references public.events(id) on delete cascade;
+alter table public.push_subscriptions add column if not exists user_id    uuid references auth.users(id) on delete cascade;
+alter table public.push_subscriptions add column if not exists guest_name text not null default '';
+alter table public.push_subscriptions add column if not exists created_at timestamptz not null default now();
+-- Old rows without a usable endpoint are unusable; clear them, then enforce uniqueness (upsert relies on it).
+delete from public.push_subscriptions where endpoint is null or p256dh is null or auth is null;
+create unique index if not exists push_subscriptions_endpoint_key on public.push_subscriptions(endpoint);
+
 create index if not exists push_subscriptions_event_idx on public.push_subscriptions(event_id) where audience = 'guest';
 create index if not exists push_subscriptions_user_idx  on public.push_subscriptions(user_id) where audience = 'team';
 
