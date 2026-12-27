@@ -245,7 +245,7 @@ function App() {
       onLocal={(collection, itemId, change) => setEvents((list) => list.map((ev) => ev.id !== activeEvent.id ? ev : { ...ev, [collection]: change ? ev[collection].map((item) => item.id === itemId ? { ...item, ...change } : item) : ev[collection].filter((item) => item.id !== itemId) }))}
       onRefresh={reloadActive}
       onDeleteEvent={async () => { if (!window.confirm(`Permanently delete “${activeEvent.name}” and all its event data?`)) return; try { await erase(`/api/events/${activeEvent.id}`); await refreshEvents(); goHome(); } catch (error) { fail(error.message); } }}
-    /> : <Home admin={admin} onDeleteWorkspace={() => setDeleteOpen(true)} events={events} onCreate={() => setModal({ kind: 'event' })} onDemo={() => loadDemo().catch((error) => notify(error.message))} onOpen={openEvent} />}
+    /> : <Home onNotify={notify} admin={admin} onDeleteWorkspace={() => setDeleteOpen(true)} events={events} onCreate={() => setModal({ kind: 'event' })} onDemo={() => loadDemo().catch((error) => notify(error.message))} onOpen={openEvent} />}
     {modal && <Modal
       kind={modal.kind}
       item={modal.item}
@@ -310,7 +310,23 @@ function AuthScreen({ setup, onSubmit, error, busy }) {
   </section>;
 }
 
-function Home({ admin, onDeleteWorkspace, events, onCreate, onDemo, onOpen }) {
+function AccountPanel({ email, onDone }) {
+  const [error, setError] = useState(''); const [saving, setSaving] = useState(false);
+  const submit = async (formEvent) => {
+    formEvent.preventDefault(); setError('');
+    const form = formEvent.currentTarget; const { newPassword, confirmPassword } = formObject(form);
+    if (newPassword !== confirmPassword) { setError('The two passwords don’t match.'); return; }
+    setSaving(true);
+    try { await send('/api/password', { newPassword }); form.reset(); onDone('Password updated'); }
+    catch (failure) { setError(failure.message); }
+    finally { setSaving(false); }
+  };
+  return <div><h3>Your password</h3><p className="muted small">{email ? `Signed in as ${email}. ` : ''}Set a new one; you don’t need the old one.</p>
+    <form onSubmit={submit}><Field label="New password" name="newPassword" type="password" minLength={10} placeholder="At least 10 characters" required /><Field label="Repeat new password" name="confirmPassword" type="password" minLength={10} required />
+      <button className="btn outline" disabled={saving}>{saving ? 'Saving…' : 'Change password'}</button>{error && <div className="form-error" role="alert">{error}</div>}</form></div>;
+}
+
+function Home({ onNotify, admin, onDeleteWorkspace, events, onCreate, onDemo, onOpen }) {
   const guestTotal = events.reduce((sum, event) => sum + (event.guests?.length || 0), 0);
   const confirmed = events.reduce((sum, event) => sum + (event.guests || []).filter((guest) => guest.status === 'Confirmed').length, 0);
   return <section className="wrap app-enter"><div className="head"><div><div className="eyebrow">Your celebration space</div><h1>Every moment, beautifully managed.</h1><p>A little less to worry about. A lot more to celebrate.</p></div><div className="home-actions"><Btn className="btn outline" onClick={onDemo} busyText="Adding demo…">✦ &nbsp;Wedding demo</Btn><button className="btn primary" onClick={onCreate}>＋ &nbsp;Create an event</button></div></div>
@@ -319,6 +335,7 @@ function Home({ admin, onDeleteWorkspace, events, onCreate, onDemo, onOpen }) {
     {events.length ? <div className="eventgrid">{events.map((event, index) => <EventCard key={event.id} event={event} index={index} onClick={() => onOpen(event.id)} />)}</div> : <div className="panel empty-state"><h2>Your first celebration starts here</h2><p className="muted">Create an event, add your guests, and make a little magic.</p><button className="btn primary" onClick={onCreate}>Create your first event</button></div>}
     <div className="sectionhead"><h2>Getting started</h2></div><div className="activitybox"><Activity title="Make your event yours" description="Add the schedule, venue details, and a personal welcome message." /><Activity title="Bring your people together" description="Add guests, track replies, and share their private event guide." gold /></div>
   <TeamNotify />
+  <div className="panel"><AccountPanel email={admin?.email} onDone={onNotify} /></div>
   {admin?.role === 'owner' && <div className="danger-zone"><div><h3>Delete workspace</h3><p className="muted small">Permanently removes every event, guest, schedule, task, vendor and expense, and removes all team access — including yours. This cannot be undone.</p></div><button className="btn danger" onClick={onDeleteWorkspace}>Delete workspace…</button></div>}
   </section>;
 }
@@ -342,7 +359,6 @@ function EventDetail(props) {
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
   const [functionId, setFunctionId] = useState('');
-  const [passwordError, setPasswordError] = useState('');
   const guests = event.guests || [];
   const activeFunction = (event.schedule || []).find((fn) => fn.id === functionId);
   const filtered = guests.filter((guest) => (!status || guest.status === status) && (!activeFunction || isInvited(activeFunction, guest)) && `${guest.name} ${guest.group} ${guest.contact}`.toLowerCase().includes(query.toLowerCase()));
@@ -367,11 +383,6 @@ function EventDetail(props) {
     values.settings = { ...event.settings, allowSelfRsvp: formEvent.currentTarget.elements.allowSelfRsvp.checked, allowPhotos: formEvent.currentTarget.elements.allowPhotos.checked, rsvpDeadline: /^\d{4}-\d{2}-\d{2}$/.test(formEvent.currentTarget.elements.rsvpDeadline.value) ? formEvent.currentTarget.elements.rsvpDeadline.value : '' };
     await update(`/api/events/${event.id}`, values); await onRefresh(); onNotify('Event details saved');
   });
-  const changePassword = async (formEvent) => {
-    formEvent.preventDefault(); setPasswordError('');
-    try { await send('/api/password', formObject(formEvent.currentTarget)); formEvent.currentTarget.reset(); onNotify('Password updated'); }
-    catch (error) { setPasswordError(error.message); }
-  };
 
   const tabs = ['Overview', 'Guest list', 'Travel plans', 'Schedule', 'Live updates', 'Tasks', 'Vendors & budget', 'Guest page', 'Event settings'];
   return <section className="detail-layout app-enter"><aside className="sidebar"><div className="eyebrow">Workspace</div><button className="event-select" onClick={onBack}>{event.name}　⌄</button><div className="sidemenus"><div className="sidecaption">Plan your event</div>{tabs.slice(0, 8).map((item, index) => <button className={`sidebtn ${section === item ? 'active' : ''}`} key={item} onClick={() => setSection(item)}><span>{['⌂', '♧', '⌖', '◷', '◉', '✓', '₹', '↗'][index]}</span>{item}</button>)}<div className="sidecaption">More</div><button className={`sidebtn ${section === 'Event settings' ? 'active' : ''}`} onClick={() => setSection('Event settings')}><span>⚙</span>Event settings</button></div></aside>
@@ -388,7 +399,7 @@ function EventDetail(props) {
         <Field label="Event name" name="name" defaultValue={event.name} required /><div className="field"><label>Event type</label><select className="select" name="type" defaultValue={event.type}>{['Wedding', 'Birthday', 'Engagement', 'Anniversary', 'Family gathering', 'Corporate event', 'Other celebration'].map((type) => <option key={type}>{type}</option>)}</select></div>
         <Field label="Hosts or names" name="hostNames" defaultValue={event.hostNames} /><Field label="Date" name="date" type="date" defaultValue={event.date} /><Field label="Location / venue" name="location" defaultValue={event.location} /><TextField label="Welcome message" name="welcome" defaultValue={event.welcome} rows={3} /><Field label="Dress code" name="dressCode" defaultValue={event.dressCode} /><Field label="Coordinator name" name="contactName" defaultValue={event.contactName} /><Field label="Coordinator phone" name="contactPhone" type="tel" defaultValue={event.contactPhone} /><Field label="Map link" name="mapUrl" type="url" defaultValue={event.mapUrl} placeholder="https://…" /><PhotoField label="Cover photo" name="cover" eventId={event.id} defaultValue={event.cover} onError={onNotify} />
         <label className="checkbox-label"><input name="allowPhotos" type="checkbox" defaultChecked={event.settings?.allowPhotos !== false} /> Let guests share photos on the guest page</label><Field label="Please reply by (optional)" name="rsvpDeadline" type="date" defaultValue={event.settings?.rsvpDeadline} /><div className="field"><label>Accent color</label><input name="accent" type="color" defaultValue={event.accent || '#31584a'} className="input color-input" /></div><label className="checkbox-label"><input name="allowSelfRsvp" type="checkbox" defaultChecked={event.settings?.allowSelfRsvp} /> Allow new guests to RSVP from the public page</label><button className="btn primary">Save event details</button>
-      </form><hr className="rule" /><TeamPanel event={event} onNotify={onNotify} />{event.myRole !== 'editor' && <><hr className="rule" /><button className="btn danger" onClick={onDeleteEvent}>Delete this event</button></>}<hr className="rule" /><h3>Your account</h3><form onSubmit={changePassword}><Field label="Current password" name="currentPassword" type="password" required /><Field label="New password" name="newPassword" type="password" minLength={10} placeholder="At least 10 characters" required /><button className="btn outline">Change password</button>{passwordError && <p className="form-error">{passwordError}</p>}</form></div>}
+      </form><hr className="rule" /><TeamPanel event={event} onNotify={onNotify} />{event.myRole !== 'editor' && <><hr className="rule" /><button className="btn danger" onClick={onDeleteEvent}>Delete this event</button></>}<hr className="rule" /><AccountPanel email={admin?.email} onDone={onNotify} /></div>}
     </div></section>;
 }
 
