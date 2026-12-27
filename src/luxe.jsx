@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { isNative, saveFile } from './native.js';
 
 const reduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
@@ -61,8 +62,7 @@ export function calendarFile(event, item) {
   const clean = (t = '') => String(t).replace(/[\;,]/g, (c) => `\\${c}`).replace(/\r?\n/g, '\\n');
   const ics = ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//Mehfil//EN', 'BEGIN:VEVENT', `UID:${item.id}@mehfil`, `DTSTAMP:${fmt(new Date())}`, `DTSTART:${fmt(start)}`, `DTEND:${fmt(end)}`,
     `SUMMARY:${clean(`${item.title} · ${event.name}`)}`, `LOCATION:${clean([item.venue, event.location].filter(Boolean).join(', '))}`, `DESCRIPTION:${clean([item.description, item.dressCode && `Dress code: ${item.dressCode}`].filter(Boolean).join('\n'))}`, 'END:VEVENT', 'END:VCALENDAR'].join('\r\n');
-  const url = URL.createObjectURL(new Blob([ics], { type: 'text/calendar' }));
-  const a = Object.assign(document.createElement('a'), { href: url, download: `${item.title.replace(/[^\w]+/g, '-')}.ics` }); a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return saveFile(new Blob([ics], { type: 'text/calendar' }), `${item.title.replace(/[^\w]+/g, '-')}.ics`);
 }
 
 /** ⌘K / Ctrl+K quick switcher for events, sections and guests. */
@@ -99,7 +99,7 @@ export function useInstallPrompt() {
     window.addEventListener('beforeinstallprompt', before); window.addEventListener('appinstalled', done);
     return () => { window.removeEventListener('beforeinstallprompt', before); window.removeEventListener('appinstalled', done); };
   }, []);
-  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !installed;
+  const ios = /iphone|ipad|ipod/i.test(navigator.userAgent) && !installed && !isNative();
   return { canInstall: Boolean(promptEvent) && !installed, ios, install: async () => { if (!promptEvent) return; promptEvent.prompt(); await promptEvent.userChoice; setPromptEvent(null); } };
 }
 

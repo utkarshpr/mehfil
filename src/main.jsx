@@ -3,7 +3,9 @@ import { createRoot } from 'react-dom/client';
 import './styles.css';
 import './luxe.css';
 import './refine.css';
-import { parseQr } from '../lib/logic.mjs';
+import { saveFile } from './native.js';
+import { parseQr, needsAttention, nextFunction } from '../lib/logic.mjs';
+import { haptic } from './haptics.js';
 import { Spinner, TopProgress, Btn, LoadingScreen, trackStart, trackEnd } from './busy.jsx';
 import { GuestNotify, TeamNotify, playChime } from './notify.jsx';
 import { CountUp, Countdown, RsvpRing, Sparkles, calendarFile, CommandPalette, useInstallPrompt, useOnline, useTheme, registerServiceWorker } from './luxe.jsx';
@@ -30,6 +32,8 @@ const readGuestCode = () => {
 };
 let guestCode = readGuestCode();
 const saveGuestCode = (code) => { guestCode = code || ''; try { if (code) window.localStorage.setItem(guestCodeKey, code); else window.localStorage.removeItem(guestCodeKey); } catch { /* storage unavailable */ } };
+const readCache = (key) => { try { return JSON.parse(window.localStorage.getItem(key)); } catch { return null; } };
+const writeCache = (key, value) => { try { window.localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage full or unavailable */ } };
 const request = async (url, options = {}) => {
   trackStart(); let response; let result;
   try { response = await fetch(url, { ...options, headers: { 'Content-Type': 'application/json', ...(options.headers || {}) } }); result = await response.json().catch(() => ({})); }
@@ -42,7 +46,7 @@ const send = (url, body) => request(url, { method: 'POST', body: JSON.stringify(
 const update = (url, body) => request(url, { method: 'PATCH', body: JSON.stringify(body) });
 const erase = (url) => request(url, { method: 'DELETE' });
 const formObject = (form) => Object.fromEntries(new FormData(form).entries());
-const initials = (name = '') => name.split(/\s+/).map((part) => part[0]).filter(Boolean).slice(0, 2).join('');
+const initials = (name = '') => name.split(/\s+/).map((part) => part.match(/[\p{L}\p{N}]/u)?.[0]).filter(Boolean).slice(0, 2).join('');
 const sortSchedule = (a, b) => (a.date || '').localeCompare(b.date || '') || (a.time || '').localeCompare(b.time || '');
 
 function App() {
@@ -97,7 +101,12 @@ function App() {
         const config = await request('/api/config');
         if (!cancelled) setShareOrigin(import.meta.env.DEV ? window.location.origin : (config.shareOrigin || window.location.origin));
         if (guestToken) {
-          const data = await request(`/api/public/${guestToken}`);
+          const saved = readCache(`mehfil-page-${guestToken}`);
+          if (saved && !cancelled) { setGuestEvent(saved); setMode('guest'); }
+          let data;
+          try { data = await request(`/api/public/${guestToken}`); }
+          catch (error) { if (saved && error.status !== 404) return; throw error; }
+          writeCache(`mehfil-page-${guestToken}`, data);
           if (!cancelled) { setGuestEvent(data); setMode('guest'); }
           return;
         }
@@ -233,6 +242,7 @@ function App() {
       onShare={openShare}
       onNotify={notify}
       onFail={fail}
+      onLocal={(collection, itemId, change) => setEvents((list) => list.map((ev) => ev.id !== activeEvent.id ? ev : { ...ev, [collection]: change ? ev[collection].map((item) => item.id === itemId ? { ...item, ...change } : item) : ev[collection].filter((item) => item.id !== itemId) }))}
       onRefresh={reloadActive}
       onDeleteEvent={async () => { if (!window.confirm(`Permanently delete “${activeEvent.name}” and all its event data?`)) return; try { await erase(`/api/events/${activeEvent.id}`); await refreshEvents(); goHome(); } catch (error) { fail(error.message); } }}
     /> : <Home admin={admin} onDeleteWorkspace={() => setDeleteOpen(true)} events={events} onCreate={() => setModal({ kind: 'event' })} onDemo={() => loadDemo().catch((error) => notify(error.message))} onOpen={openEvent} />}
@@ -309,7 +319,7 @@ function Home({ admin, onDeleteWorkspace, events, onCreate, onDemo, onOpen }) {
     {events.length ? <div className="eventgrid">{events.map((event, index) => <EventCard key={event.id} event={event} index={index} onClick={() => onOpen(event.id)} />)}</div> : <div className="panel empty-state"><h2>Your first celebration starts here</h2><p className="muted">Create an event, add your guests, and make a little magic.</p><button className="btn primary" onClick={onCreate}>Create your first event</button></div>}
     <div className="sectionhead"><h2>Getting started</h2></div><div className="activitybox"><Activity title="Make your event yours" description="Add the schedule, venue details, and a personal welcome message." /><Activity title="Bring your people together" description="Add guests, track replies, and share their private event guide." gold /></div>
   <TeamNotify />
-  {admin?.role === 'owner' && <div className="danger-zone"><div><h3>Delete workspace</h3><p className="muted small">Permanently removes every event, guest, schedule, task, vendor, expense and all team logins — including yours. This cannot be undone.</p></div><button className="btn danger" onClick={onDeleteWorkspace}>Delete workspace…</button></div>}
+  {admin?.role === 'owner' && <div className="danger-zone"><div><h3>Delete workspace</h3><p className="muted small">Permanently removes every event, guest, schedule, task, vendor and expense, and removes all team access — including yours. This cannot be undone.</p></div><button className="btn danger" onClick={onDeleteWorkspace}>Delete workspace…</button></div>}
   </section>;
 }
 function Stat({ label, value, note, icon, compact }) { return <div className="stat"><div className="statlabel"><span>{label}</span><span>{icon}</span></div><div className={`statnum ${compact ? 'compact-value' : ''}`}>{typeof value === 'number' ? <CountUp value={value} /> : value}</div><div className="statnote">{note}</div></div>; }
@@ -327,7 +337,7 @@ function Activity({ title, description, gold }) { return <div className="activit
 /** Wraps an async action so a failure shows a clear message with Retry instead of failing silently. */
 const makeGuard = (onFail) => (fn) => { const run = async (...args) => { try { return await fn(...args); } catch (error) { onFail(error.message, () => run(...args)); } }; return run; };
 function EventDetail(props) {
-  const { event, shareOrigin, section, setSection, onBack, onAddGuest, onEditGuest, onAddSchedule, onEditSchedule, onAddUpdate, onAddTask, onEditTask, onAddVendor, onEditVendor, onAddExpense, onEditExpense, onShare, onNotify, onFail, onRefresh, onDeleteEvent } = props;
+  const { event, shareOrigin, section, setSection, onBack, onAddGuest, onEditGuest, onAddSchedule, onEditSchedule, onAddUpdate, onAddTask, onEditTask, onAddVendor, onEditVendor, onAddExpense, onEditExpense, onShare, onNotify, onFail, onRefresh, onLocal, onDeleteEvent } = props;
   const guard = makeGuard(onFail);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState('');
@@ -338,13 +348,19 @@ function EventDetail(props) {
   const filtered = guests.filter((guest) => (!status || guest.status === status) && (!activeFunction || isInvited(activeFunction, guest)) && `${guest.name} ${guest.group} ${guest.contact}`.toLowerCase().includes(query.toLowerCase()));
 
   const addChecklist = guard(async () => { const result = await send(`/api/events/${event.id}/checklist`, {}); await onRefresh(); onNotify(result.added ? `${result.added} planning tasks added, dated back from your event` : 'Your checklist is already up to date'); });
-  const checkIn = guard(async (guest) => { await update(`/api/events/${event.id}/guests/${guest.id}`, { checkedIn: !guest.checkedIn }); await onRefresh(); });
-  const statusUpdate = guard(async (guest, nextStatus) => { await update(`/api/events/${event.id}/guests/${guest.id}`, { status: nextStatus }); await onRefresh(); });
-  const deleteGuest = guard(async (guest) => { if (!window.confirm(`Remove ${guest.name} from this guest list?`)) return; await erase(`/api/events/${event.id}/guests/${guest.id}`); await onRefresh(); });
+  // Show the change at once, then save; if saving fails, reload the truth and offer Retry.
+  const instant = async (collection, id, change, save) => {
+    haptic(); onLocal(collection, id, change);
+    try { await save(); } catch (error) { await onRefresh().catch(() => {}); throw error; }
+    onRefresh().catch(() => {});
+  };
+  const checkIn = guard(async (guest) => { await instant('guests', guest.id, { checkedIn: !guest.checkedIn }, () => update(`/api/events/${event.id}/guests/${guest.id}`, { checkedIn: !guest.checkedIn })); });
+  const statusUpdate = guard(async (guest, nextStatus) => { await instant('guests', guest.id, { status: nextStatus }, () => update(`/api/events/${event.id}/guests/${guest.id}`, { status: nextStatus })); });
+  const deleteGuest = guard(async (guest) => { if (!window.confirm(`Remove ${guest.name} from this guest list?`)) return; await instant('guests', guest.id, null, () => erase(`/api/events/${event.id}/guests/${guest.id}`)); });
   const deleteSchedule = guard(async (item) => { if (!window.confirm(`Delete “${item.title}” from the itinerary?`)) return; await erase(`/api/events/${event.id}/schedule/${item.id}`); await onRefresh(); });
   const deleteUpdate = guard(async (item) => { if (!window.confirm('Remove this announcement from the guest page?')) return; await erase(`/api/events/${event.id}/updates/${item.id}`); await onRefresh(); });
-  const deletePlanItem = guard(async (collection, item) => { if (!window.confirm(`Delete “${item.title || item.name}”?`)) return; await erase(`/api/events/${event.id}/${collection}/${item.id}`); await onRefresh(); });
-  const toggleTask = guard(async (task) => { await update(`/api/events/${event.id}/tasks/${task.id}`, { status: task.status === 'Done' ? 'To do' : 'Done' }); await onRefresh(); });
+  const deletePlanItem = guard(async (collection, item) => { if (!window.confirm(`Delete “${item.title || item.name}”?`)) return; await instant(collection, item.id, null, () => erase(`/api/events/${event.id}/${collection}/${item.id}`)); });
+  const toggleTask = guard(async (task) => { const status = task.status === 'Done' ? 'To do' : 'Done'; await instant('tasks', task.id, { status }, () => update(`/api/events/${event.id}/tasks/${task.id}`, { status })); });
   const saveBudget = guard(async (formEvent) => { formEvent.preventDefault(); const values = formObject(formEvent.currentTarget); await update(`/api/events/${event.id}`, { budget: Number(values.budget || 0) }); await onRefresh(); onNotify('Budget target saved'); });
   const saveSettings = guard(async (formEvent) => {
     formEvent.preventDefault(); const values = formObject(formEvent.currentTarget);
@@ -385,7 +401,7 @@ function DeleteWorkspaceModal({ onClose, onDone }) {
   };
   return <div className="modalbg open" onMouseDown={(e) => e.target === e.currentTarget && onClose()}><div className="modal app-enter" role="dialog" aria-modal="true" aria-labelledby="del-title">
     <div className="eyebrow">Danger zone</div><h2 id="del-title">Delete this workspace?</h2>
-    <p>This permanently deletes <b>all events and everything inside them</b> (guests, RSVPs, travel plans, schedule, updates, tasks, vendors, budget) and <b>every login</b>, including yours and your invited partners. Guest links stop working. There is no undo.</p>
+    <p>This permanently deletes <b>all events and everything inside them</b> (guests, RSVPs, travel plans, schedule, updates, tasks, vendors, budget) and removes <b>everyone’s access</b>, including yours and your invited partners. Login accounts are kept. Guest links stop working. There is no undo.</p>
     <form onSubmit={submit}><Field label="Your password" name="password" type="password" required /><div className="field"><label htmlFor="confirm">Type DELETE to confirm</label><input className="input" id="confirm" name="confirm" autoComplete="off" value={typed} onChange={(e) => setTyped(e.target.value)} placeholder="DELETE" /></div>
       {error && <div className="form-error" role="alert">{error}</div>}
       <div className="modalactions"><button type="button" className="btn outline" onClick={onClose}>Cancel</button><button className="btn danger" disabled={busy || typed.trim() !== 'DELETE'}>{busy ? 'Deleting…' : 'Delete everything'}</button></div></form></div></div>;
@@ -501,11 +517,39 @@ function TeamPanel({ event, onNotify }) {
     {isOwner ? <form onSubmit={invite} className="team-invite"><Field label="Their name" name="name" placeholder="e.g. Karan" /><Field label="Their email" name="email" type="email" placeholder="partner@example.com" required /><Field label="Temporary password (10+ characters)" name="password" type="password" minLength={10} placeholder="Share this with them privately" /><p className="muted tiny">If they already have a Mehfil login, leave the password empty — they just get access.</p><button className="btn primary" disabled={busy}>{busy ? 'Adding…' : '＋ Invite to this event'}</button></form> : <p className="muted small">Only the event owner can invite people.</p>}
     {error && <div className="form-error">{error}</div>}</div>;
 }
+function AttentionPanel({ event, setSection }) {
+  const items = needsAttention(event, new Date().toLocaleDateString('en-CA'));
+  return <div className="panel attention"><h3>Needs attention</h3>
+    {items.length ? items.map((item) => <button type="button" className="attention-row" key={item.section} onClick={() => { haptic(); setSection(item.section); }}><b>{item.count}</b><span>{item.label}</span><i aria-hidden="true">›</i></button>) : <p className="muted small">All caught up. Nothing is waiting on you.</p>}
+  </div>;
+}
+function ActivityFeed({ eventId }) {
+  const [list, setList] = useState(null);
+  useEffect(() => {
+    let live = true; const load = () => request(`/api/events/${eventId}/activity`).then((r) => live && setList(r.activity || [])).catch(() => live && setList((old) => old || []));
+    load(); const timer = window.setInterval(() => { if (document.visibilityState === 'visible') load(); }, 30000);
+    return () => { live = false; window.clearInterval(timer); };
+  }, [eventId]);
+  if (!list?.length) return null;
+  return <div className="panel activity-feed"><h3>Recent activity</h3>{list.slice(0, 8).map((item) => <div className="feed-row" key={item.id}><span>{item.text}</span><small>{ago(item.createdAt)}</small></div>)}</div>;
+}
+const ago = (iso) => { const s = Math.max(0, (Date.now() - new Date(iso)) / 1000); return s < 60 ? 'now' : s < 3600 ? `${Math.floor(s / 60)}m` : s < 86400 ? `${Math.floor(s / 3600)}h` : `${Math.floor(s / 86400)}d`; };
+function UpNext({ event, schedule }) {
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => { const timer = window.setInterval(() => setNow(new Date()), 60000); return () => window.clearInterval(timer); }, []);
+  const next = nextFunction(schedule, now); if (!next) return null;
+  const { fn, at } = next; const minutes = Math.round((at - now) / 60000);
+  const when = minutes <= 0 ? 'Happening now' : minutes < 60 ? `In ${minutes} min` : minutes < 1440 ? `In ${Math.round(minutes / 60)} h` : `In ${Math.round(minutes / 1440)} days`;
+  const map = safeUrl(fn.mapUrl) || safeUrl(event.mapUrl);
+  return <div className="upnext"><div><div className="eyebrow">{when}</div><b>{fn.title}</b><span>{[fn.time, fn.venue, fn.dressCode].filter(Boolean).join(' · ')}</span></div>{map && <a className="btn outline" href={map} target="_blank" rel="noreferrer">Directions ↗</a>}</div>;
+}
 function Overview({ event, onAddGuest, setSection }) {
   const guests = event.guests || []; const confirmed = guests.filter((guest) => guest.status === 'Confirmed').length;
   const schedule = [...(event.schedule || [])].sort(sortSchedule); const lastUpdate = event.updates?.at(-1);
   return <><div className="detail-banner" style={{ background: `linear-gradient(110deg,${event.accent || '#31584a'},#9aa68d 75%,#d0b48b)` }}><div className="eyebrow">{event.type || 'Celebration'}{event.hostNames ? ` · ${event.hostNames}` : ''}</div><h1>{event.name}</h1><p>{formatDate(event.date)} &nbsp;·&nbsp; {event.location || 'Location to be decided'}</p><Sparkles count={10} /><Countdown date={event.date} /></div>
     <div className="detailstats"><DetailStat label="Invited guests" value={guests.length} /><DetailStat label="Confirmed" value={confirmed} /><DetailStat label="Awaiting reply" value={guests.filter((guest) => guest.status === 'Pending').length} /><DetailStat label="Functions" value={schedule.length} /></div>
+    <AttentionPanel event={event} setSection={setSection} />
+    <ActivityFeed eventId={event.id} />
     <div className="panel panel-spaced ringpanel"><RsvpRing confirmed={confirmed} pending={guests.filter((g) => g.status === 'Pending').length} declined={guests.filter((g) => g.status === 'Declined').length} /><div className="ringlegend"><h3>RSVP pulse</h3><span><i className="dot ok" />Confirmed <b>{confirmed}</b></span><span><i className="dot wait" />Awaiting <b>{guests.filter((g) => g.status === 'Pending').length}</b></span><span><i className="dot no" />Declined <b>{guests.filter((g) => g.status === 'Declined').length}</b></span><span className="muted small">Headcount incl. plus-ones: <b>{guests.filter((g) => g.status === 'Confirmed').reduce((n, g) => n + 1 + (Number(g.plusOnes) || 0), 0)}</b></span></div></div>
     <CateringPanel event={event} />
     <div className="detailgrid"><div className="panel"><div className="panelhead"><h3>Guest responses</h3><button className="linkbtn" onClick={() => setSection('Guest list')}>Manage →</button></div>{guests.slice(0, 5).map((guest) => <GuestLine key={guest.id} guest={guest} />)}{!guests.length && <p className="muted small">Your guest list is ready when you are.</p>}<button className="btn light full-width" onClick={onAddGuest}>＋ Add a guest</button></div>
@@ -533,12 +577,11 @@ function GuestList({ shareLink, event, guests, functionId, setFunctionId, query,
       : `Hi ${guest.name}, you're warmly invited to ${event.name}${when}. See your personal invitation, the schedule, venues and RSVP here: ${personalLink(guest)}`;
     return `https://wa.me/${phone}?text=${encodeURIComponent(text)}`;
   };
-  const exportCsv = () => {
+  const exportCsv = async () => {
     const columns = ['name', 'group', 'tableName', 'contact', 'status', 'plusOnes', 'dietary', 'checkedIn', 'note'];
     const quote = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
     const csv = [columns.join(','), ...(event.guests || []).map((guest) => columns.map((key) => quote(guest[key])).join(','))].join('\r\n');
-    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a');
-    link.href = url; link.download = `${event.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-guests.csv`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await saveFile(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `${event.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-guests.csv`);
   };
   const importCsv = async (changeEvent) => {
     const file = changeEvent.target.files?.[0]; if (!file) return;
@@ -642,14 +685,13 @@ function TravelPlans({ event, onEditGuest, onRefresh, onNotify, onFail }) {
   });
   const dateTime = (date, time) => [date ? formatDate(date) : '', time || ''].filter(Boolean).join(' · ') || 'Not provided';
   const csvCell = (value) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-  const exportTravel = () => {
+  const exportTravel = async () => {
     const columns = ['name', 'group', 'peopleTravelling', 'arrivalDate', 'arrivalTime', 'arrivalMode', 'arrivalPlace', 'flightOrTrainNumber', 'returnDate', 'returnTime', 'returnMode', 'returnPlace'];
     const content = [columns.join(','), ...guests.map((guest) => {
       const travel = guest.travel || {};
       return [guest.name, guest.group, 1 + Number(guest.plusOnes || 0), travel.arrivalDate, travel.arrivalTime, travel.arrivalMode, travel.arrivalPlace, travel.serviceNumber, travel.returnDate, travel.returnTime, travel.returnMode, travel.returnPlace].map(csvCell).join(',');
     })].join('\r\n');
-    const url = URL.createObjectURL(new Blob([content], { type: 'text/csv;charset=utf-8' })); const link = document.createElement('a');
-    link.href = url; link.download = `${event.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-travel-plans.csv`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    await saveFile(new Blob([content], { type: 'text/csv;charset=utf-8' }), `${event.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-travel-plans.csv`);
   };
   const routeSummary = (travel, prefix) => {
     const mode = travel?.[`${prefix}Mode`]; const place = travel?.[`${prefix}Place`];
@@ -734,7 +776,7 @@ function GuestPageAdmin({ event, shareOrigin, onShare, onRefresh, onNotify, onFa
       catch { skipped += 1; }
     }
     if (!Object.keys(files).length) throw new Error('Could not download the photos. Check your connection and try again.');
-    const url = URL.createObjectURL(new Blob([zipSync(files, { level: 0 })], { type: 'application/zip' })); const link = document.createElement('a'); link.href = url; link.download = `${event.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-photos.zip`; link.click(); window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+    await saveFile(new Blob([zipSync(files, { level: 0 })], { type: 'application/zip' }), `${event.name.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}-photos.zip`);
     onNotify(skipped ? `Downloaded ${list.length - skipped} photos (${skipped} couldn’t be fetched)` : `Downloaded ${list.length} photos`);
   };
   const removeWish = guard(async (wish) => { if (!window.confirm(`Remove the message from ${wish.name}?`)) return; await erase(`/api/events/${event.id}/wishes/${wish.id}`); await onRefresh(); onNotify('Message removed'); });
@@ -753,7 +795,7 @@ function GuestPageAdmin({ event, shareOrigin, onShare, onRefresh, onNotify, onFa
 
 const isEventDay = (event) => { const today = new Date().toLocaleDateString('en-CA'); return [event.date, ...(event.schedule || []).map((fn) => fn.date)].filter(Boolean).includes(today); };
 const downloadUrl = async (url, filename) => {
-  const blob = await (await fetch(url)).blob(); const href = URL.createObjectURL(blob); const link = document.createElement('a'); link.href = href; link.download = filename; link.click(); window.setTimeout(() => URL.revokeObjectURL(href), 1500);
+  const blob = await (await fetch(url)).blob(); await saveFile(blob, filename);
 };
 /** The guest's own card: reply status, table, pickup and a QR entry pass. */
 function PersonalCard({ me, event }) {
@@ -799,6 +841,7 @@ function GuestPage({ event, me, refreshMe, onRsvp }) {
   return <><div className="guest-page"><section className="guest-wrap app-enter"><div className="hero" style={{ background: `linear-gradient(100deg,${event.accent || '#31584a'}dd,${event.accent || '#31584a'}55),linear-gradient(130deg,#b19477,#d7c19f 53%,#ae8275)` }}>
       {cover && <img className="heroimg" src={cover} alt="" />}<Sparkles count={22} /><div className="heroinner"><div className="eyebrow">{event.welcome || 'With all our love,'}</div><h1>{event.hostNames || event.name}</h1><p>{event.hostNames ? event.name : 'We would love for you to join us.'}</p><div className="herodate">{formatDate(event.date)} &nbsp; · &nbsp; {event.location || 'Location details to follow'}</div><Countdown date={event.date} /><button className="btn hero-primary" onClick={() => scrollTo('rsvpbar')}>Kindly RSVP &nbsp;→</button><button className="btn hero-secondary" onClick={() => scrollTo('guestSchedule')}>Explore the celebration</button></div>
     </div>
+    <UpNext event={event} schedule={fullSchedule} />
     <GuestNotify shareToken={event.shareToken} guestName={me?.name} code={me?.code} />
     {liveDay && <MemoriesWall event={event} me={me} live />}
     <div className="travel-cta"><div><b>Getting here and heading home?</b><span>{travelState || 'Share arrival and return dates so your hosts can help plan.'}</span></div><button className="btn outline" onClick={() => { setTravelError(''); setTravelOpen(true); }}>{sharedTravel ? 'Update travel plan →' : 'Share travel plan →'}</button></div>

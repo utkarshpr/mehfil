@@ -1,0 +1,13 @@
+{
+  "appId": "com.utkarshpr.mehfil",
+  "appName": "Mehfil",
+  "webDir": "dist",
+  "backgroundColor": "#0a261e",
+  "ios": {
+    "contentInset": "never"
+  },
+  "server": {
+    "url": "https://mehfil-theta-two.vercel.app",
+    "errorPath": "offline.html"
+  }
+}

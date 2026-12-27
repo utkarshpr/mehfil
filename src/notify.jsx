@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { isNative } from './native.js';
 
 // ---------- sound ----------
 let audio;
@@ -72,7 +73,7 @@ function SoundToggle() {
 
 function NotifyBody({ push, onText, offText }) {
   const { state, error, enable, disable } = push;
-  if (state === 'checking' || state === 'unsupported') return null;
+  if (isNative() || state === 'checking' || state === 'unsupported') return null;
   return <div className="notify-card" role="region" aria-label="Notifications">
     <div className="notify-icon" aria-hidden="true">{state === 'on' ? '🔔' : '🔕'}</div>
     <div className="notify-copy">
